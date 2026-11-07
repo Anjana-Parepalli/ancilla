@@ -1,0 +1,78 @@
+"""Small, intentionally conservative grammar that exposes unsupported language."""
+
+import re
+from decimal import Decimal
+
+from pydantic import ValidationError
+
+from .models import ShoppingRequest
+
+BUDGET = re.compile(
+    r"\b(under|below|less than|up to|at most|no more than|budget(?: of)?)"
+    r"\s*(?:usd\s*|\$\s*)?(\d+(?:\.\d{1,2})?)\s*(?:usd|dollars)?\b"
+)
+
+
+def parse_request(text: str) -> ShoppingRequest:
+    request = ShoppingRequest(text=text)
+    remainder = text.lower().strip()
+    budgets = list(BUDGET.finditer(remainder))
+    if len(budgets) == 1:
+        match = budgets[0]
+        try:
+            request = ShoppingRequest(
+                text=text,
+                budget=Decimal(match[2]),
+                budget_inclusive=match[1] not in {"under", "below", "less than"},
+            )
+        except ValidationError:
+            request.missing_information.append("Use a positive USD budget below $10,000,000.")
+        remainder = BUDGET.sub(" ", remainder)
+    else:
+        request.missing_information.append("Give one USD budget, for example ‘under $150’.")
+
+    if not re.search(r"\bkeyboards?\b", remainder):
+        request.missing_information.append("This first demo supports keyboards only.")
+
+    mac = bool(re.search(r"\b(macos|mac|macbook)\b", remainder))
+    windows = bool(re.search(r"\bwindows\b", remainder))
+    if mac != windows:
+        request.operating_system = "macos" if mac else "windows"
+    else:
+        request.missing_information.append("Choose one operating system: macOS or Windows.")
+
+    wireless = bool(re.search(r"\b(wireless|bluetooth)\b", remainder))
+    wired = bool(re.search(r"\bwired\b", remainder))
+    if wireless and wired:
+        request.missing_information.append("Specify either wireless or wired for this demo.")
+    elif wired:
+        request.missing_information.append(
+            "Wired connectivity is not modeled yet; this demo only verifies wireless requests."
+        )
+    elif wireless:
+        request.wireless = True
+    if re.search(r"\bmechanical\b", remainder):
+        request.mechanical = True
+
+    quality = bool(re.search(r"\b(typing|quality)\b", remainder))
+    value = bool(re.search(r"\b(value|cheapest|affordability|price)\b", remainder))
+    if quality != value:
+        request.preference = "typing_quality" if quality else "value"
+
+    # Only grammatical glue and supported concepts are removed. Any remaining words
+    # are shown to the user; a fluent-looking request must not conceal a dropped constraint.
+    known = (
+        r"\b(find|me|a|an|the|i|want|need|please|show|recommend|buy|for|with|and|"
+        r"that|is|are|compatible|compatibility|supports|support|on|to|of|my|"
+        r"prioritizing|prioritising|prioritize|prefer|preference|priority|priorities|"
+        r"balanced|balance|typing|quality|value|cheapest|affordability|price|"
+        r"keyboards?|macos|mac|macbook|windows|wireless|bluetooth|wired|mechanical)\b"
+    )
+    remainder = re.sub(known, " ", remainder)
+    remainder = re.sub(r"[\s,.;:!?]+", " ", remainder).strip()
+    if remainder:
+        request.missing_information.append(
+            f"Unrecognized or ambiguous requirement: ‘{remainder}’. "
+            "Rephrase using the supported fields before comparing."
+        )
+    return request

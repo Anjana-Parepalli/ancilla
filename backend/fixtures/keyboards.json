@@ -1,0 +1,44 @@
+{
+  "disclosure": "All products, prices, publishers, excerpts, and ratings are fictional test fixtures. No live research or purchase occurred.",
+  "products": [
+    {
+      "id": "alder-m75", "name": "Alder M75", "variant": "75% · tactile · sage",
+      "offer_id": "demo-alder-01", "price": "129.00", "color": "sage",
+      "description": "A typing-first board with a compatibility question worth resolving.",
+      "typing_score": 92
+    },
+    {
+      "id": "boreal-s68", "name": "Boreal S68", "variant": "65% · linear · sand",
+      "offer_id": "demo-boreal-01", "price": "99.00", "color": "sand",
+      "description": "A smaller, lower-cost option with consistent compatibility evidence.",
+      "typing_score": 78
+    },
+    {
+      "id": "cinder-pro98", "name": "Cinder Pro98", "variant": "98% · tactile · slate",
+      "offer_id": "demo-cinder-01", "price": "179.00", "color": "slate",
+      "description": "The highest illustrative typing score, at a higher price.",
+      "typing_score": 96
+    }
+  ],
+  "facts": {
+    "alder-m75": {"macos": true, "windows": true, "wireless": true, "mechanical": true, "typing_quality": 92},
+    "boreal-s68": {"macos": true, "windows": true, "wireless": true, "mechanical": true, "typing_quality": 78},
+    "cinder-pro98": {"macos": true, "windows": true, "wireless": true, "mechanical": true, "typing_quality": 96}
+  },
+  "conflict": {
+    "id": "alder-macos-review", "candidate_id": "alder-m75", "claim": "macos", "value": false,
+    "publisher": "Demo Keyboard Review", "source_group": "demo-review-alder",
+    "source_label": "Fictional review: original compatibility observation",
+    "source_url": "/api/fixtures/evidence/alder-macos-review",
+    "excerpt": "Our sample did not work with macOS. The original review described this as an M75 compatibility failure."
+  },
+  "investigation": {
+    "id": "alder-macos-correction", "candidate_id": "alder-m75", "claim": "macos", "value": true,
+    "publisher": "Demo Keyboard Review", "source_group": "demo-review-alder",
+    "source_label": "Fictional review: explicit sample correction",
+    "source_url": "/api/fixtures/evidence/alder-macos-correction",
+    "excerpt": "Correction: our original sample was a prototype. We tested the retail M75 tactile variant over Bluetooth on macOS and confirmed compatibility. We retract the earlier compatibility conclusion.",
+    "supersedes": ["alder-macos-review"],
+    "correction_reason": "The same fictional publisher retracts its earlier conclusion and identifies the tested retail variant."
+  }
+}
