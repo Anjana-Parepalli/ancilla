@@ -16,3 +16,5 @@ __pycache__/
 .DS_Store
 coverage.xml
 .coverage
+node_modules/
+__MACOSX/
