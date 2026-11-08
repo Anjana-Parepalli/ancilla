@@ -1,9 +1,16 @@
 [project]
 name = "ancilla"
 version = "0.1.0"
-description = "Decision-aware shopping research, starting with an honest fixture demo."
+description = "Uncertainty-aware AI shopping agent powered by live product discovery."
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115,<1", "pydantic>=2.10,<3", "uvicorn>=0.34,<1"]
+dependencies = [
+    "fastapi>=0.115,<1",
+    "pydantic>=2.10,<3",
+    "uvicorn>=0.34,<1",
+    "requests>=2.34,<3",
+    "python-dotenv>=1.2,<2",
+    "google-genai>=3,<4",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "httpx>=0.28,<1", "ruff>=0.11,<1"]
