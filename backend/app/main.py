@@ -4,6 +4,7 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import UUID
+import requests
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -14,6 +15,7 @@ from .domain.models import RequestInput, ShoppingSession, TimelineEvent
 from .orchestrator import Orchestrator
 from .persistence import SessionRepository
 from .providers.catalog import FixtureCatalog
+from .providers.channel3 import Channel3Client
 
 ROOT = Path(__file__).resolve().parents[2]
 COOKIE = "ancilla_owner"
@@ -37,6 +39,7 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
         raise ValueError("MAX_INVESTIGATION_STEPS must be between 0 and 3")
     provider = FixtureCatalog()
     orchestrator = Orchestrator(provider, max_steps=limit)
+    channel3 = None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -77,6 +80,42 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
     @app.get("/api/health")
     def health():
         return {"status": "ok", "data_mode": "fixture", "checkout_available": False}
+
+    @app.get("/api/products/search")
+    def search_products(
+        query: str,
+        limit: int = 10,
+        max_price: float | None = None,
+    ):
+        try:
+            client = Channel3Client()
+
+            products = client.search(
+                query=query,
+                limit=limit,
+                max_price=max_price,
+            )
+
+            return {
+                "query": query,
+                "count": len(products),
+                "products": [
+                    product.model_dump(mode="json")
+                    for product in products
+                ],
+            }
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=503,
+                detail=str(error),
+            ) from error
+
+        except requests.RequestException as error:
+            raise HTTPException(
+                status_code=502,
+                detail="Channel3 product search failed.",
+            ) from error
 
     @app.post("/api/sessions", response_model=ShoppingSession, status_code=201)
     def create_session(payload: RequestInput, request: Request, response: Response):
