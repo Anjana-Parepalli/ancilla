@@ -994,3 +994,56 @@ footer {
     }
   }
 }
+
+
+/* Live product discovery */
+
+.catalog-image {
+  display: block;
+  width: 100%;
+  height: 180px;
+  object-fit: contain;
+  margin-bottom: 1rem;
+  border-radius: 8px;
+  background: #f7f7f4;
+}
+
+.product-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.catalog-offer {
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #deded8;
+  overflow-wrap: anywhere;
+}
+
+.catalog-offer p {
+  margin: 0.4rem 0;
+}
+
+.catalog-offer a {
+  display: inline-block;
+  margin-top: 0.5rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.candidate-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#request-form[aria-busy="true"] {
+  opacity: 0.7;
+}
+
+#compare-button:disabled {
+  cursor: wait;
+}
