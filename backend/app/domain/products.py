@@ -1,12 +1,13 @@
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 
 class Price(BaseModel):
-    price: float
-    currency: str
-    compare_at_price: float | None = None
+    price: Decimal = Field(ge=0)
+    currency: str = Field(min_length=3, max_length=3)
+    compare_at_price: Decimal | None = Field(default=None, ge=0)
 
 
 class Offer(BaseModel):

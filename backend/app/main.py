@@ -4,8 +4,9 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import UUID
-import requests
+from pydantic import BaseModel, Field
 
+import requests
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,10 +17,16 @@ from .orchestrator import Orchestrator
 from .persistence import SessionRepository
 from .providers.catalog import FixtureCatalog
 from .providers.channel3 import Channel3Client
+from .providers.gemini import GeminiClient
+from .services.shopping import ShoppingResult, ShoppingService
 
 ROOT = Path(__file__).resolve().parents[2]
 COOKIE = "ancilla_owner"
 
+
+class ShoppingSearchInput(BaseModel):
+    request: str = Field(min_length=1)
+    limit: int = Field(default=10, ge=1, le=30)
 
 def owner_hash(request: Request) -> str:
     token = request.cookies.get(COOKIE)
@@ -39,7 +46,6 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
         raise ValueError("MAX_INVESTIGATION_STEPS must be between 0 and 3")
     provider = FixtureCatalog()
     orchestrator = Orchestrator(provider, max_steps=limit)
-    channel3 = None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -115,6 +121,34 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
             raise HTTPException(
                 status_code=502,
                 detail="Channel3 product search failed.",
+            ) from error
+
+    @app.post(
+        "/api/shopping/search",
+        response_model=ShoppingResult,
+    )
+    def shopping_search(payload: ShoppingSearchInput):
+        try:
+            service = ShoppingService(
+                interpreter=GeminiClient(),
+                catalog=Channel3Client(),
+            )
+
+            return service.search(
+                request=payload.request,
+                limit=payload.limit,
+            )
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Shopping service error: {type(error).__name__}: {error}",
+            ) from error
+
+        except requests.RequestException as error:
+            raise HTTPException(
+                status_code=502,
+                detail="Product discovery failed.",
             ) from error
 
     @app.post("/api/sessions", response_model=ShoppingSession, status_code=201)

@@ -2,28 +2,8 @@ import os
 
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, Field
 
-
-class ShoppingRequirements(BaseModel):
-    search_query: str = Field(
-        description="Concise product search query for Channel3"
-    )
-    budget: float | None = Field(
-        description="Maximum budget, if specified"
-    )
-    currency: str | None = Field(
-        description="Currency explicitly specified or clearly implied"
-    )
-    hard_constraints: list[str] = Field(
-        description="Requirements that must be satisfied"
-    )
-    preferences: list[str] = Field(
-        description="Desirable qualities, ordered by importance"
-    )
-    clarification_needed: list[str] = Field(
-        description="Questions that genuinely block product selection"
-    )
+from backend.app.domain.requirements import ShoppingRequirements
 
 
 class GeminiClient:
@@ -33,9 +13,19 @@ class GeminiClient:
         if not api_key:
             raise ValueError("MODEL_API_KEY is missing")
 
-        self.client = genai.Client(api_key=api_key)
+        self.client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(
+                timeout=20000,
+                retry_options=types.HttpRetryOptions(
+                    attempts=1,
+                ),
+            ),
+        )
+
         self.model = os.getenv(
-            "MODEL_NAME", "gemini-3.8-flash"
+            "MODEL_NAME",
+            "gemini-3.5-flash-lite",
         )
 
     def interpret(

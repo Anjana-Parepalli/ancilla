@@ -3,9 +3,37 @@
 import re
 from decimal import Decimal
 
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from .models import ShoppingRequest
+
+
+class ShoppingRequirements(BaseModel):
+    """Structured requirements extracted from a shopping request."""
+
+    search_query: str = Field(
+        description="Concise product search query for Channel3"
+    )
+
+    budget: float | None = Field(
+        description="Maximum budget, if specified"
+    )
+
+    currency: str | None = Field(
+        description="Currency explicitly specified or clearly implied"
+    )
+
+    hard_constraints: list[str] = Field(
+        description="Requirements that must be satisfied"
+    )
+
+    preferences: list[str] = Field(
+        description="Desirable qualities, ordered by importance"
+    )
+
+    clarification_needed: list[str] = Field(
+        description="Questions that genuinely block product selection"
+    )
 
 BUDGET = re.compile(
     r"\b(under|below|less than|up to|at most|no more than|budget(?: of)?)"
