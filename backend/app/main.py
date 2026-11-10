@@ -4,12 +4,12 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import UUID
-from pydantic import BaseModel, Field
 
 import requests
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .domain.models import RequestInput, ShoppingSession, TimelineEvent

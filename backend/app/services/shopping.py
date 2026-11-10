@@ -1,5 +1,6 @@
-from typing import Protocol
 from time import perf_counter
+from typing import Protocol
+
 from pydantic import BaseModel, Field
 
 from backend.app.domain.products import Product
