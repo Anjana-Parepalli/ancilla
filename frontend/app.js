@@ -28,7 +28,7 @@ function setBusy(busy) {
   $("request-form").setAttribute("aria-busy", String(busy));
 
   $("request-form")
-    .querySelectorAll("button, textarea, select")
+    .querySelectorAll("button, textarea, input, select")
     .forEach((node) => {
       node.disabled = busy;
     });

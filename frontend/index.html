@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#263f33">
+  <meta name="theme-color" content="#7355A6">
 
   <title>Ancilla — A little more certain.</title>
 
@@ -26,13 +26,11 @@
 
   <main>
     <section class="intro">
-      <div>
-        <p class="eyebrow">
-          THOUGHTFUL SHOPPING, VISIBLE REASONING
-        </p>
+      <p class="eyebrow">
+        THOUGHTFUL SHOPPING, VISIBLE REASONING
+      </p>
 
-        <h1>A little more<br><em>certain.</em></h1>
-      </div>
+      <h1>A little more <em>certain.</em></h1>
 
       <p class="intro-copy">
         Tell Ancilla what you're looking for.
@@ -68,11 +66,16 @@
             Number of products
           </label>
 
-          <select id="product-limit">
-            <option value="5" selected>5 products</option>
-            <option value="10">10 products</option>
-            <option value="20">20 products</option>
-          </select>
+          <input
+            id="product-limit"
+            name="limit"
+            type="number"
+            min="1"
+            max="30"
+            step="1"
+            value="5"
+            required
+          >
 
           <button
             class="primary-button"
