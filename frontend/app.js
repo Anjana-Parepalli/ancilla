@@ -43,6 +43,16 @@ function showError(message) {
   $("error-message").hidden = false;
 }
 
+function showProgress(message) {
+  const container = $("empty-state");
+
+  container.replaceChildren(
+    element("p", "muted", message)
+  );
+
+  container.hidden = false;
+}
+
 function renderRequirements(requirements) {
   const container = $("requirements");
   container.replaceChildren();
@@ -96,8 +106,99 @@ function renderRequirements(requirements) {
   container.hidden = false;
 }
 
-function renderProduct(product) {
+function renderAssessment(assessment) {
+  const container = element("section", "product-assessment");
+
+  const labels = {
+    satisfied: "No unresolved hard constraints",
+    violated: "Hard constraint violated",
+    unresolved: "Requirements need verification",
+  };
+
+  container.append(
+    element(
+      "p",
+      `assessment-status status-${assessment.feasibility}`,
+      labels[assessment.feasibility] || "Assessment unavailable"
+    )
+  );
+
+  const details = document.createElement("details");
+  details.className = "assessment-details";
+
+  const summary = element(
+    "summary",
+    "",
+    "View assessment details"
+  );
+
+  details.append(summary);
+
+  if (assessment.hard_constraints.length > 0) {
+    details.append(
+      element("h5", "", "Hard constraints")
+    );
+
+    for (const claim of assessment.hard_constraints) {
+      const item = element("div", "assessment-claim");
+
+      item.append(
+        element("strong", "", claim.claim),
+        element("p", "muted", claim.explanation)
+      );
+
+      details.append(item);
+    }
+  }
+
+  if (assessment.preferences.length > 0) {
+    details.append(
+      element("h5", "", "Preferences")
+    );
+
+    for (const preference of assessment.preferences) {
+      const item = element("div", "assessment-claim");
+
+      item.append(
+        element("strong", "", preference.claim),
+        element("p", "muted", preference.explanation)
+      );
+
+      details.append(item);
+    }
+  }
+
+  if (assessment.important_unknowns.length > 0) {
+    details.append(
+      element("h5", "", "Unresolved questions")
+    );
+
+    const list = document.createElement("ul");
+
+    for (const unknown of assessment.important_unknowns) {
+      list.append(element("li", "", unknown));
+    }
+
+    details.append(list);
+  }
+
+  details.append(
+    element(
+      "p",
+      "assessment-disclaimer",
+      "Catalog-based assessment. Product claims have not been independently verified."
+    )
+  );
+
+  container.append(details);
+
+  return container;
+}
+
+function renderProduct(product, assessment = null) {
   const card = element("article", "candidate-card");
+
+  console.log("Product images:", product.id, product.images);
 
   const imageUrl = product.images
     .map((image) => image.url || image.src)
@@ -176,15 +277,26 @@ function renderProduct(product) {
     card.append(offerBox);
   }
 
+  if (assessment) {
+    card.append(renderAssessment(assessment));
+  }
+
   return card;
 }
 
-function renderProducts(products) {
+function renderProducts(products, assessments = []) {
   const grid = $("candidate-grid");
   grid.replaceChildren();
 
   $("candidate-count").textContent =
     `${products.length} PRODUCTS`;
+
+  const assessmentMap = new Map(
+    assessments.map((assessment) => [
+      assessment.product_id,
+      assessment,
+    ])
+  );
 
   if (products.length === 0) {
     grid.append(
@@ -196,43 +308,65 @@ function renderProducts(products) {
     );
   }
 
-  for (const product of products) {
-    grid.append(renderProduct(product));
+  const feasibilityOrder = {
+    satisfied: 0,
+    unresolved: 1,
+    violated: 2,
+  };
+
+  const sortedProducts = [...products].sort((a, b) => {
+    const statusA = assessmentMap.get(a.id)?.feasibility;
+    const statusB = assessmentMap.get(b.id)?.feasibility;
+
+    const priorityA = feasibilityOrder[statusA] ?? 1;
+    const priorityB = feasibilityOrder[statusB] ?? 1;
+
+    return priorityA - priorityB;
+  });
+
+  for (const product of sortedProducts) {
+    grid.append(
+      renderProduct(product, assessmentMap.get(product.id))
+    );
   }
 
   $("results").hidden = false;
   $("empty-state").hidden = true;
 }
 
-async function searchProducts(request, limit) {
-  const response = await fetch("/api/shopping/search", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    credentials: "same-origin",
-    body: JSON.stringify({ request, limit }),
-  });
-
-  let data;
+async function shoppingRequest(url, options = {}) {
+  let response;
 
   try {
-    data = await response.json();
+    response = await fetch(url, {
+      credentials: "same-origin",
+      ...options,
+    });
   } catch {
-    throw new Error("The server returned an invalid response.");
+    throw new Error("Cannot reach Ancilla. Check that the server is running.");
   }
 
   if (!response.ok) {
-    throw new Error(
-      response.status === 503
-        ? "The shopping service is unavailable. Please try again."
-        : response.status === 502
-          ? "Product discovery failed. Please try again."
-          : "Shopping search failed. Please try again."
-    );
+    if (response.status === 409) {
+      throw new Error("Assessment is already running or completed.");
+    }
+
+    if (response.status === 404) {
+      throw new Error("Shopping session not found.");
+    }
+
+    if (response.status === 502 || response.status === 503) {
+      throw new Error("The shopping service is temporarily unavailable.");
+    }
+
+    throw new Error(`Shopping request failed (HTTP ${response.status}).`);
   }
 
-  return data;
+  try {
+    return await response.json();
+  } catch {
+    throw new Error("Ancilla returned an invalid response.");
+  }
 }
 
 $("request-form").addEventListener("submit", async (event) => {
@@ -241,27 +375,85 @@ $("request-form").addEventListener("submit", async (event) => {
   const request = $("request-text").value.trim();
   const limit = Number($("product-limit").value);
 
-  if (!request) return;
+  if (!request || !Number.isInteger(limit) || limit < 1 || limit > 30) {
+    showError("Enter a valid request and product count between 1 and 30.");
+    return;
+  }
 
   $("error-message").hidden = true;
   $("requirements").hidden = true;
   $("results").hidden = true;
-  $("empty-state").hidden = false;
   $("candidate-count").textContent = "";
 
   setBusy(true);
+  showProgress("Interpreting your request and discovering products…");
 
   try {
-    const result = await searchProducts(request, limit);
-
-    renderRequirements(result.requirements);
-    renderProducts(result.products);
-  } catch (error) {
-    showError(
-      error instanceof TypeError
-        ? "Cannot reach Ancilla. Check that the server is running."
-        : error.message
+    // Stage 1: Gemini interpretation + Channel3 discovery.
+    const discovered = await shoppingRequest(
+      "/api/shopping/discover",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ request, limit }),
+      }
     );
+
+    renderRequirements(discovered.result.requirements);
+
+    renderProducts(
+      discovered.result.products,
+      discovered.result.assessments
+    );
+
+    $("compare-button").textContent = "Analyzing products…";
+
+    // No catalog analysis is necessary without products or textual claims.
+    const requirements = discovered.result.requirements;
+
+    if (
+      discovered.result.products.length === 0 ||
+      (
+        requirements.hard_constraints.length === 0 &&
+        requirements.preferences.length === 0
+      )
+    ) {
+      return;
+    }
+
+    // Stage 2: Assess catalog information.
+    $("candidate-count").textContent = `${discovered.result.products.length} PRODUCTS`;
+
+    $("analysis-status").textContent = "Analyzing catalog claims and unresolved requirements…";
+
+    $("analysis-status").hidden = false;
+
+    try {
+      const assessed = await shoppingRequest(
+        `/api/shopping/${encodeURIComponent(
+          discovered.snapshot_id
+        )}/assess`,
+        {
+          method: "POST",
+        }
+      );
+
+      renderProducts(
+        assessed.result.products,
+        assessed.result.assessments
+      );
+    } catch (error) {
+      showError(
+        "Products were discovered, but AI analysis " +
+        "is temporarily unavailable. Your product listings remain visible."
+      );
+    } finally {
+      $("analysis-status").hidden = true;
+    }
+  } catch (error) {
+    showError(error.message);
   } finally {
     setBusy(false);
   }

@@ -758,3 +758,173 @@ footer {
     transition: none;
   }
 }
+
+/* ==========================================
+   PRODUCT ASSESSMENTS
+   ========================================== */
+
+.product-assessment {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.product-assessment h4 {
+  margin-bottom: 0.75rem;
+  font-size: 1.1rem;
+}
+
+.product-assessment h5 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+.assessment-status {
+  display: inline-block;
+  margin-bottom: 1rem;
+  padding: 0.45rem 0.8rem;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.status-satisfied {
+  background: var(--lavender-100);
+  color: var(--lavender-700);
+}
+
+.status-violated {
+  background: #fff0f3;
+  color: #9f2742;
+}
+
+.status-unresolved {
+  background: #fff5df;
+  color: #805b17;
+}
+
+.assessment-claim {
+  margin-top: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.assessment-claim strong {
+  font-size: 0.95rem;
+}
+
+.assessment-claim p {
+  margin: 0.3rem 0 0;
+  font-size: 0.95rem;
+}
+
+.product-assessment ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.6;
+}
+
+.product-assessment li + li {
+  margin-top: 0.4rem;
+}
+
+/* Progressive shopping status */
+
+.analysis-status {
+  margin: 0 0 1.5rem;
+  padding: 1rem 1.25rem;
+
+  background: var(--lavender-100);
+  border: 1px solid var(--lavender-200);
+  border-radius: var(--radius-sm);
+
+  color: var(--lavender-700);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.analysis-status::before {
+  content: "";
+  display: inline-block;
+
+  width: 10px;
+  height: 10px;
+  margin-right: 0.75rem;
+
+  border-radius: 50%;
+  background: var(--lavender-600);
+
+  animation: ancilla-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ancilla-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .analysis-status::before {
+    animation: none;
+  }
+}
+
+/* Compact product assessments */
+
+.product-assessment {
+  margin-top: auto;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.assessment-status {
+  display: block;
+  margin: 0 0 0.85rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
+.assessment-details {
+  border: 1px solid var(--lavender-200);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+}
+
+.assessment-details summary {
+  padding: 0.8rem 1rem;
+  color: var(--lavender-700);
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.assessment-details[open] {
+  padding-bottom: 1rem;
+}
+
+.assessment-details h5,
+.assessment-details .assessment-claim,
+.assessment-details ul,
+.assessment-disclaimer {
+  margin-left: 1rem;
+  margin-right: 1rem;
+}
+
+.assessment-details h5 {
+  margin-top: 1.2rem;
+  margin-bottom: 0.5rem;
+}
+
+.assessment-disclaimer {
+  margin-top: 1.25rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.catalog-image {
+  background: var(--white);
+}
