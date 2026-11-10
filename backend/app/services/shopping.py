@@ -3,20 +3,27 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
+from backend.app.domain.assessment import CandidateAssessment
+from backend.app.domain.catalog_assessment import CatalogAssessmentBatch
 from backend.app.domain.products import Product
 from backend.app.domain.requirements import ShoppingRequirements
+from backend.app.services.assessment import assess_candidate
+from backend.app.services.catalog_assessment import merge_catalog_assessment
 
 
 class RequirementInterpreter(Protocol):
-    """Interprets natural-language shopping requests."""
-
     def interpret(self, request: str) -> ShoppingRequirements:
+        ...
+
+    def assess_catalog(
+        self,
+        requirements: ShoppingRequirements,
+        products: list[Product],
+    ) -> CatalogAssessmentBatch:
         ...
 
 
 class ProductCatalog(Protocol):
-    """Searches for products."""
-
     def search(
         self,
         query: str,
@@ -27,14 +34,13 @@ class ProductCatalog(Protocol):
 
 
 class ShoppingResult(BaseModel):
-    """Requirements and products returned by a shopping search."""
-
     requirements: ShoppingRequirements
     products: list[Product] = Field(default_factory=list)
+    assessments: list[CandidateAssessment] = Field(default_factory=list)
 
 
 class ShoppingService:
-    """Coordinates request interpretation and product discovery."""
+    """Coordinates product discovery and catalog assessment."""
 
     def __init__(
         self,
@@ -44,11 +50,13 @@ class ShoppingService:
         self.interpreter = interpreter
         self.catalog = catalog
 
-    def search(
+    def discover(
         self,
         request: str,
         limit: int = 10,
     ) -> ShoppingResult:
+        """Interpret a request and discover products."""
+
         start = perf_counter()
 
         requirements = self.interpreter.interpret(request)
@@ -61,7 +69,10 @@ class ShoppingService:
             max_price=None,
         )
 
-        after_search = perf_counter()
+        assessments = [
+            assess_candidate(product, requirements)
+            for product in products
+        ]
 
         print(
             f"Gemini interpretation: "
@@ -69,16 +80,117 @@ class ShoppingService:
         )
 
         print(
-            f"Channel3 search: "
-            f"{after_search - after_interpretation:.2f}s"
-        )
-
-        print(
-            f"Total shopping time: "
-            f"{after_search - start:.2f}s"
+            f"Channel3 discovery + deterministic assessment: "
+            f"{perf_counter() - after_interpretation:.2f}s"
         )
 
         return ShoppingResult(
             requirements=requirements,
             products=products,
+            assessments=assessments,
         )
+
+    def assess(
+        self,
+        discovered: ShoppingResult,
+    ) -> ShoppingResult:
+        """Assess catalog claims for previously discovered products."""
+
+        start = perf_counter()
+
+        requirements = discovered.requirements
+        products = discovered.products
+
+        if not products:
+            return discovered.model_copy(deep=True)
+
+        needs_catalog_assessment = bool(
+            requirements.hard_constraints or requirements.preferences
+        )
+
+        if not needs_catalog_assessment:
+            return discovered.model_copy(deep=True)
+
+        if len(discovered.assessments) != len(products):
+            raise ValueError(
+                "Preliminary assessments do not match products"
+            )
+
+        product_ids = [product.id for product in products]
+        assessment_ids = [
+            assessment.product_id
+            for assessment in discovered.assessments
+        ]
+
+        if (
+            len(set(product_ids)) != len(product_ids)
+            or product_ids != assessment_ids
+        ):
+            raise ValueError(
+                "Invalid product or preliminary assessment identities"
+            )
+
+        batch = self.interpreter.assess_catalog(
+            requirements,
+            products,
+        )
+
+        catalog_by_id = {
+            item.product_id: item
+            for item in batch.assessments
+        }
+
+        if (
+            len(catalog_by_id) != len(batch.assessments)
+            or set(catalog_by_id) != set(product_ids)
+        ):
+            raise ValueError(
+                "Invalid catalog assessment product coverage"
+            )
+
+        assessments = [
+            merge_catalog_assessment(
+                deterministic=assessment,
+                catalog=catalog_by_id[product.id],
+                product=product,
+            )
+            for product, assessment in zip(
+                products,
+                discovered.assessments,
+                strict=True,
+            )
+        ]
+
+        print(
+            f"Gemini catalog assessment: "
+            f"{perf_counter() - start:.2f}s"
+        )
+
+        return ShoppingResult(
+            requirements=requirements,
+            products=products,
+            assessments=assessments,
+        )
+
+    def search(
+        self,
+        request: str,
+        limit: int = 10,
+    ) -> ShoppingResult:
+        """Run discovery and assessment in one operation."""
+
+        start = perf_counter()
+
+        discovered = self.discover(
+            request=request,
+            limit=limit,
+        )
+
+        result = self.assess(discovered)
+
+        print(
+            f"Total shopping time: "
+            f"{perf_counter() - start:.2f}s"
+        )
+
+        return result
