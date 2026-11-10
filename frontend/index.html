@@ -3,58 +3,151 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#263f33">
+  <meta name="theme-color" content="#7355A6">
+
   <title>Ancilla — A little more certain.</title>
+
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/app.js" defer></script>
 </head>
+
 <body>
   <header class="site-header">
-    <a class="wordmark" href="/" aria-label="Ancilla home"><span class="brand-mark">a</span> ancilla<span class="wordmark-dot">.</span></a>
-    <div class="header-meta"><span class="status-dot"></span> THE RESEARCH DESK <span class="demo-pill">FIXTURE DEMO</span></div>
+    <a class="wordmark" href="/" aria-label="Ancilla home">
+      <span class="brand-mark">a</span>
+      ancilla<span class="wordmark-dot">.</span>
+    </a>
+
+    <div class="header-meta">
+      <span class="status-dot"></span>
+      LIVE PRODUCT DISCOVERY
+    </div>
   </header>
+
   <main>
     <section class="intro">
-      <div><p class="eyebrow">THOUGHTFUL SHOPPING, VISIBLE REASONING</p><h1>A little more<br><em>certain.</em></h1></div>
-      <p class="intro-copy">A good recommendation needs more than a good score. Ancilla checks the evidence, investigates what matters, and shows you why.</p>
+      <p class="eyebrow">
+        THOUGHTFUL SHOPPING, VISIBLE REASONING
+      </p>
+
+      <h1>A little more <em>certain.</em></h1>
+
+      <p class="intro-copy">
+        Tell Ancilla what you're looking for.
+        We'll interpret your requirements and discover
+        real products to help you make an informed decision.
+      </p>
     </section>
-    <section class="workspace" aria-label="Shopping research workspace">
+
+    <section class="workspace" aria-label="Shopping workspace">
       <aside class="request-panel">
-        <div class="section-heading"><span class="step-number">01</span><h2>Your brief</h2></div>
-        <p class="muted">Start with what matters to you.</p>
-        <form id="request-form">
-          <label for="request-text">What are you looking for?</label>
-          <textarea id="request-text" name="request" rows="6" maxlength="1000" required aria-describedby="supported-fields">Find a wireless mechanical keyboard compatible with macOS, under $150, prioritizing typing quality.</textarea>
-          <p id="supported-fields" class="hint">This demo understands keyboards, macOS or Windows, wireless, mechanical, a USD budget, and typing quality or value.</p>
-          <label for="research-budget">Research allowance</label>
-          <select id="research-budget"><option value="3">Up to 3 evidence lookups</option><option value="1">1 evidence lookup</option><option value="0">No further research</option></select>
-          <button class="primary-button" id="compare-button" type="submit">Compare keyboards <span aria-hidden="true">↗</span></button>
-        </form>
-        <div class="examples"><span class="eyebrow">TRY A SCENARIO</span><button type="button" data-example="conflict">A compatibility conflict <span>↗</span></button><button type="button" data-example="budget">A budget that rules everything out <span>↗</span></button><button type="button" data-example="missing">A missing requirement <span>↗</span></button></div>
-        <div id="requirements" class="requirements" hidden></div>
-        <div class="fixture-note"><span aria-hidden="true">◈</span><p><strong>A controlled experiment.</strong> Products, prices, sources, and ratings are fictional. No live search, language model, or payment is connected.</p></div>
-      </aside>
-      <div class="results-panel">
-        <div class="section-heading"><span class="step-number">02</span><h2>The shortlist</h2><span id="candidate-count" class="count">3 DEMO PRODUCTS</span></div>
-        <div id="error-message" class="error" role="alert" hidden></div>
-        <div id="empty-state" class="empty-state">
-          <div class="empty-icon" aria-hidden="true">⌕</div><h3>Good questions lead to better choices.</h3><p>Compare the demo keyboards to see the evidence behind each option. Then let Ancilla investigate the uncertainty that could change your decision.</p>
-          <div class="flow-labels"><span>Understand</span><span aria-hidden="true">→</span><span>Compare</span><span aria-hidden="true">→</span><span>Investigate</span></div>
+        <div class="section-heading">
+          <span class="step-number">01</span>
+          <h2>Your brief</h2>
         </div>
+
+        <p class="muted">What are you looking for?</p>
+
+        <form id="request-form">
+          <label for="request-text">
+            Describe your ideal product
+          </label>
+
+          <textarea
+            id="request-text"
+            name="request"
+            rows="6"
+            maxlength="1000"
+            required
+            placeholder="Find comfortable wireless headphones under $200. Noise cancellation matters more than battery life."
+          ></textarea>
+
+          <label for="product-limit">
+            Number of products
+          </label>
+
+          <input
+            id="product-limit"
+            name="limit"
+            type="number"
+            min="1"
+            max="30"
+            step="1"
+            value="5"
+            required
+          >
+
+          <button
+            class="primary-button"
+            id="compare-button"
+            type="submit"
+          >
+            Find products ↗
+          </button>
+        </form>
+
+        <div id="requirements" class="requirements" hidden></div>
+
+        <div class="fixture-note">
+          <p>
+            <strong>Live discovery.</strong>
+            Products come from Channel3. Product descriptions
+            and retailer claims have not yet been independently
+            verified by Ancilla.
+          </p>
+        </div>
+      </aside>
+
+      <div class="results-panel">
+        <div class="section-heading">
+          <span class="step-number">02</span>
+          <h2>Discovered products</h2>
+          <span id="candidate-count" class="count"></span>
+        </div>
+
+        <div
+          id="error-message"
+          class="error"
+          role="alert"
+          hidden
+        ></div>
+
+        <div id="empty-state" class="empty-state">
+          <div class="empty-icon" aria-hidden="true">⌕</div>
+
+          <h3>Good questions lead to better choices.</h3>
+
+          <p>
+            Describe what you're looking for.
+            Ancilla will interpret your requirements
+            and search live product listings.
+          </p>
+        </div>
+
+        <p
+          id="analysis-status"
+          class="analysis-status"
+          role="status"
+          aria-live="polite"
+          hidden
+        ></p>
+
         <div id="results" hidden>
-          <p class="score-note">Suitability scores are transparent heuristics, <strong>not confidence percentages</strong>. Evidence and constraint checks are shown separately.</p>
+          <p class="score-note">
+            These are live catalog results, not verified
+            recommendations. Comparison and independent
+            investigation are coming next.
+          </p>
+
           <div id="candidate-grid" class="candidate-grid"></div>
-          <section id="decision-panel" class="decision-panel" aria-label="Current decision" aria-live="polite"></section>
-          <section class="trace-section">
-            <div class="section-heading"><span class="step-number">03</span><h2>How the decision took shape</h2><span id="research-count" class="count"></span></div>
-            <div id="change-summary" hidden></div>
-            <ol id="timeline" class="timeline"></ol>
-          </section>
-          <section class="checkout-note"><div><p class="eyebrow">THE NEXT STEP, WHEN IT’S READY</p><h3>A recommendation is not authorization.</h3><p>PayPal Sandbox checkout is planned. It will require review of an exact purchase manifest and explicit approval.</p></div><button type="button" disabled>Checkout unavailable</button></section>
         </div>
       </div>
     </section>
-    <footer><span>ANCILLA / KNOW WHEN TO INVESTIGATE.</span><span>Local research prototype · v0.1</span></footer>
+
+    <footer>
+      <span>ANCILLA / KNOW WHEN TO INVESTIGATE.</span>
+      <span>Live shopping prototype</span>
+    </footer>
   </main>
 </body>
 </html>

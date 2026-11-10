@@ -1,244 +1,460 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const money = (value) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(Number(value));
-const claimName = { macos: "macOS", windows: "Windows", wireless: "Wireless", mechanical: "Mechanical", typing_quality: "Typing quality" };
-const examples = {
-  conflict: "Find a wireless mechanical keyboard compatible with macOS, under $150, prioritizing typing quality.",
-  budget: "Find a wireless mechanical keyboard for macOS, under $80, prioritizing typing quality.",
-  missing: "Find a wireless mechanical keyboard for macOS, prioritizing typing quality.",
-};
-let currentSession = null;
 
-function element(tag, className, text) {
+function element(tag, className = "", text = "") {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
+  node.textContent = text;
   return node;
 }
 
-function sourceLink(record) {
-  const link = element("a", "", `${record.source_label} ↗`);
-  link.href = `/api/fixtures/evidence/${encodeURIComponent(record.id)}`;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  return link;
-}
-
-function setBusy(busy, message = "Comparing…") {
-  $("request-form").setAttribute("aria-busy", String(busy));
-  document.querySelectorAll("#request-form button, #request-form textarea, #request-form select, .examples button, #investigate-button")
-    .forEach((node) => { node.disabled = busy; });
-  $("compare-button").textContent = busy ? message : "Compare keyboards ↗";
-}
-
-async function api(path, body) {
-  const options = body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  };
-  let response;
-  try { response = await fetch(path, { ...options, credentials: "same-origin" }); }
-  catch { throw new Error("Cannot reach the local app. Check that the server is running, then try again."); }
-  const data = await response.json();
-  if (!response.ok) {
-    const message = typeof data.detail === "string" ? data.detail : "Check your request and try again.";
-    const error = new Error(message);
-    error.status = response.status;
-    throw error;
+function formatMoney(amount, currency) {
+  if (amount == null || !currency) {
+    return "Price unavailable";
   }
-  return data;
+
+  try {
+    return new Intl.NumberFormat("en", {
+      style: "currency",
+      currency: currency,
+    }).format(Number(amount));
+  } catch {
+    return `${amount} ${currency}`;
+  }
 }
 
-function showError(error) {
-  $("error-message").textContent = error.message;
+function setBusy(busy) {
+  $("request-form").setAttribute("aria-busy", String(busy));
+
+  $("request-form")
+    .querySelectorAll("button, textarea, input, select")
+    .forEach((node) => {
+      node.disabled = busy;
+    });
+
+  $("compare-button").textContent = busy
+    ? "Searching products…"
+    : "Find products ↗";
+}
+
+function showError(message) {
+  $("error-message").textContent = message;
   $("error-message").hidden = false;
 }
 
-function rememberSession(id) {
-  try { localStorage.setItem("ancilla-session", id); } catch { /* Storage is optional. */ }
+function showProgress(message) {
+  const container = $("empty-state");
+
+  container.replaceChildren(
+    element("p", "muted", message)
+  );
+
+  container.hidden = false;
 }
 
-function renderRequirements(request) {
-  const box = $("requirements");
-  box.replaceChildren(element("h3", "", "What Ancilla understood"));
+function renderRequirements(requirements) {
+  const container = $("requirements");
+  container.replaceChildren();
+
+  container.append(
+    element("h3", "", "What Ancilla understood")
+  );
+
   const details = element("dl");
+
   const fields = [
-    ["Budget", request.budget ? `${request.budget_inclusive ? "≤" : "<"} ${money(request.budget)}` : "Missing"],
-    ["System", claimName[request.operating_system] || "Missing"],
-    ["Wireless", request.wireless === true ? "Required" : "Not specified"],
-    ["Mechanical", request.mechanical ? "Required" : "Not specified"],
-    ["Priority", { typing_quality: "Typing quality", value: "Value", balanced: "Balanced" }[request.preference]],
+    ["Search query", requirements.search_query],
+    [
+      "Budget",
+      requirements.budget == null
+        ? "Not specified"
+        : formatMoney(
+            requirements.budget,
+            requirements.currency
+          ),
+    ],
+    [
+      "Hard constraints",
+      requirements.hard_constraints.join(", ") || "None specified",
+    ],
+    [
+      "Preferences",
+      requirements.preferences.join(", ") || "None specified",
+    ],
   ];
-  fields.forEach(([key, value]) => details.append(element("dt", "", key), element("dd", "", value)));
-  box.append(details);
-  request.missing_information.forEach((message) => box.append(element("p", "", message)));
-  box.hidden = false;
+
+  for (const [label, value] of fields) {
+    details.append(
+      element("dt", "", label),
+      element("dd", "", value)
+    );
+  }
+
+  container.append(details);
+
+  if (requirements.clarification_needed.length > 0) {
+    container.append(
+      element("h4", "", "Clarification needed")
+    );
+
+    for (const question of requirements.clarification_needed) {
+      container.append(element("p", "", question));
+    }
+  }
+
+  container.hidden = false;
 }
 
-function renderCard(product, assessment, decision, session) {
-  const selected = decision.selected_candidate_id === product.id;
-  const fallback = decision.action === "INVESTIGATE" && decision.best_supported_candidate_id === product.id;
-  const card = element("article", `candidate-card${selected ? " selected" : ""}`);
-  const art = element("div", `product-art ${product.color}`);
-  art.setAttribute("aria-hidden", "true");
-  const keyboard = element("div", "keyboard");
-  for (let i = 0; i < 37; i++) keyboard.append(element("span"));
-  art.append(keyboard, element("span", "art-label", "DEMO ILLUSTRATION"));
-  const content = element("div", "card-content");
-  const top = element("div", "product-top");
-  top.append(element("h3", "product-name", product.name), element("span", "price", money(product.price)));
-  content.append(top, element("p", "variant", product.variant));
-  const labels = { eligible: "Requirements supported", unresolved: "Evidence needs a closer look", ineligible: "Doesn’t meet requirements" };
-  content.append(element("span", `badge ${assessment.feasibility}`, selected ? "Recommended" : fallback ? "Supported fallback" : labels[assessment.feasibility]));
-  const scoreRow = element("div", "score-row");
-  const score = element("span", "score-value", String(assessment.utility));
-  score.append(element("small", "", " / 100"));
-  scoreRow.append(element("span", "score-label", "SUITABILITY"), score);
-  const meter = element("meter");
-  meter.min = 0; meter.max = 100; meter.value = assessment.utility;
-  meter.setAttribute("aria-label", `${product.name} heuristic suitability`);
-  const weight = { typing_quality: 80, balanced: 60, value: 30 }[session.request.preference];
-  content.append(scoreRow, meter, element("p", "formula", `${weight}% × typing (${assessment.quality_score}) + ${100 - weight}% × budget headroom (${assessment.value_score}).`));
-  const claims = element("ul", "claim-list");
-  assessment.claims.forEach((claim) => {
-    const row = element("li", `claim-${claim.state}`);
-    const labels = { supported: "Supported ✓", contradicted: "Contradicted ×", conflicting: "Conflicting !", unknown: "Unknown ?" };
-    row.append(element("span", "", claimName[claim.claim]), element("span", "", labels[claim.state]));
-    claims.append(row);
-  });
-  content.append(claims);
-  assessment.reasons.forEach((reason) => content.append(element("p", "reason", reason)));
-  const records = session.evidence.filter((record) => record.candidate_id === product.id);
-  const details = element("details", "evidence-details");
-  details.append(element("summary", "", `Inspect ${records.length} fixture evidence records`));
-  records.forEach((record) => {
-    const source = element("div", "source-record");
-    source.append(sourceLink(record), element("p", "", record.excerpt));
-    source.append(element("p", "source-meta", `${record.publisher} · group: ${record.source_group} · loaded ${new Date(record.retrieved_at).toLocaleString()}`));
-    if (record.correction_reason) source.append(element("p", "", record.correction_reason));
-    details.append(source);
-  });
-  content.append(details);
-  card.append(art, content);
+function renderAssessment(assessment) {
+  const container = element("section", "product-assessment");
+
+  const labels = {
+    satisfied: "No unresolved hard constraints",
+    violated: "Hard constraint violated",
+    unresolved: "Requirements need verification",
+  };
+
+  container.append(
+    element(
+      "p",
+      `assessment-status status-${assessment.feasibility}`,
+      labels[assessment.feasibility] || "Assessment unavailable"
+    )
+  );
+
+  const details = document.createElement("details");
+  details.className = "assessment-details";
+
+  const summary = element(
+    "summary",
+    "",
+    "View assessment details"
+  );
+
+  details.append(summary);
+
+  if (assessment.hard_constraints.length > 0) {
+    details.append(
+      element("h5", "", "Hard constraints")
+    );
+
+    for (const claim of assessment.hard_constraints) {
+      const item = element("div", "assessment-claim");
+
+      item.append(
+        element("strong", "", claim.claim),
+        element("p", "muted", claim.explanation)
+      );
+
+      details.append(item);
+    }
+  }
+
+  if (assessment.preferences.length > 0) {
+    details.append(
+      element("h5", "", "Preferences")
+    );
+
+    for (const preference of assessment.preferences) {
+      const item = element("div", "assessment-claim");
+
+      item.append(
+        element("strong", "", preference.claim),
+        element("p", "muted", preference.explanation)
+      );
+
+      details.append(item);
+    }
+  }
+
+  if (assessment.important_unknowns.length > 0) {
+    details.append(
+      element("h5", "", "Unresolved questions")
+    );
+
+    const list = document.createElement("ul");
+
+    for (const unknown of assessment.important_unknowns) {
+      list.append(element("li", "", unknown));
+    }
+
+    details.append(list);
+  }
+
+  details.append(
+    element(
+      "p",
+      "assessment-disclaimer",
+      "Catalog-based assessment. Product claims have not been independently verified."
+    )
+  );
+
+  container.append(details);
+
+  return container;
+}
+
+function renderProduct(product, assessment = null) {
+  const card = element("article", "candidate-card");
+
+  console.log("Product images:", product.id, product.images);
+
+  const imageUrl = product.images
+    .map((image) => image.url || image.src)
+    .find((url) => {
+      if (typeof url !== "string") return false;
+
+      try {
+        return new URL(url).protocol === "https:";
+      } catch {
+        return false;
+      }
+    });
+
+  if (imageUrl) {
+    const image = document.createElement("img");
+    image.src = imageUrl;
+    image.alt = product.title;
+    image.loading = "lazy";
+    image.className = "catalog-image";
+    card.append(image);
+  }
+
+  card.append(element("h3", "", product.title));
+
+  if (product.description) {
+    card.append(
+      element(
+        "p",
+        "product-description",
+        product.description
+      )
+    );
+  }
+
+  if (product.offers.length === 0) {
+    card.append(
+      element("p", "muted", "No retailer offers available.")
+    );
+  }
+
+  for (const offer of product.offers) {
+    const offerBox = element("div", "catalog-offer");
+
+    offerBox.append(
+      element("strong", "", offer.domain),
+      element(
+        "p",
+        "",
+        formatMoney(
+          offer.price.price,
+          offer.price.currency
+        )
+      )
+    );
+
+    if (offer.availability) {
+      offerBox.append(
+        element("p", "muted", offer.availability)
+      );
+    }
+
+    try {
+      const url = new URL(offer.url);
+
+      if (url.protocol === "https:" || url.protocol === "http:") {
+        const link = element("a", "", "View retailer offer ↗");
+        link.href = url.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        offerBox.append(link);
+      }
+    } catch {
+      // Ignore invalid retailer URLs.
+    }
+
+    card.append(offerBox);
+  }
+
+  if (assessment) {
+    card.append(renderAssessment(assessment));
+  }
+
   return card;
 }
 
-function renderDecision(session, decision) {
-  const panel = $("decision-panel");
-  panel.className = `decision-panel ${decision.action.toLowerCase()}`;
-  panel.replaceChildren();
-  const label = element("div", "decision-label");
-  label.append(element("span", "", `ANCILLA’S DECISION / ${decision.action}`), element("span", "", "FIXTURE EVIDENCE"));
-  const product = (id) => session.candidates.find((candidate) => candidate.id === id)?.name;
-  const titles = {
-    INVESTIGATE: "One question could change the choice.",
-    RECOMMEND: `${product(decision.selected_candidate_id)} is the supported choice.`,
-    ASK: "A little more detail, first.",
-    ABSTAIN: "There isn’t a supported fit yet.",
+function renderProducts(products, assessments = []) {
+  const grid = $("candidate-grid");
+  grid.replaceChildren();
+
+  $("candidate-count").textContent =
+    `${products.length} PRODUCTS`;
+
+  const assessmentMap = new Map(
+    assessments.map((assessment) => [
+      assessment.product_id,
+      assessment,
+    ])
+  );
+
+  if (products.length === 0) {
+    grid.append(
+      element(
+        "p",
+        "muted",
+        "No products were returned. Try refining your request."
+      )
+    );
+  }
+
+  const feasibilityOrder = {
+    satisfied: 0,
+    unresolved: 1,
+    violated: 2,
   };
-  panel.append(label, element("h3", "", titles[decision.action]), element("p", "", decision.rationale));
-  if (decision.action === "INVESTIGATE") {
-    if (decision.best_supported_candidate_id) panel.append(element("p", "fallback-note", `Before investigation, ${product(decision.best_supported_candidate_id)} is the best supported option.`));
-    const button = element("button", "primary-button", "Investigate compatibility ↗");
-    button.type = "button"; button.id = "investigate-button";
-    button.addEventListener("click", runInvestigation);
-    panel.append(button);
-  }
-  if (decision.action === "ASK" || decision.action === "ABSTAIN") {
-    const button = element("button", "primary-button", "Revise the brief ↗");
-    button.type = "button";
-    button.addEventListener("click", () => { $("request-text").focus(); });
-    panel.append(button);
-  }
-}
 
-function renderTimeline(session) {
-  $("timeline").replaceChildren();
-  session.events.forEach((event) => {
-    const row = element("li", event.kind);
-    row.append(element("h4", "", event.title), element("p", "", event.explanation));
-    if (event.before_state) row.append(element("p", "transition", `${event.before_state} → ${event.after_state} · ${event.actual_cost} fixture lookup`));
-    event.evidence_ids.forEach((id) => {
-      const record = session.evidence.find((evidence) => evidence.id === id);
-      if (record) row.append(sourceLink(record));
-    });
-    $("timeline").append(row);
+  const sortedProducts = [...products].sort((a, b) => {
+    const statusA = assessmentMap.get(a.id)?.feasibility;
+    const statusB = assessmentMap.get(b.id)?.feasibility;
+
+    const priorityA = feasibilityOrder[statusA] ?? 1;
+    const priorityB = feasibilityOrder[statusB] ?? 1;
+
+    return priorityA - priorityB;
   });
-  $("research-count").textContent = `${session.steps_used} / ${session.max_investigation_steps} LOOKUPS USED`;
-  const summary = $("change-summary");
-  summary.replaceChildren();
-  summary.className = "change-summary";
-  summary.hidden = session.steps_used === 0;
-  if (session.steps_used) {
-    const first = session.decisions[0];
-    const last = session.decisions.at(-1);
-    for (const [label, id] of [["BEFORE · SUPPORTED OPTION", first.best_supported_candidate_id], ["AFTER · SUPPORTED OPTION", last.best_supported_candidate_id]]) {
-      const block = element("div");
-      block.append(element("small", "", label), element("span", "", session.candidates.find((p) => p.id === id)?.name || "None"));
-      summary.append(block);
-    }
-  }
-}
 
-function render(session) {
-  currentSession = session;
-  rememberSession(session.id);
-  $("empty-state").hidden = true;
+  for (const product of sortedProducts) {
+    grid.append(
+      renderProduct(product, assessmentMap.get(product.id))
+    );
+  }
+
   $("results").hidden = false;
-  $("candidate-count").textContent = `${session.candidates.length} DEMO PRODUCTS`;
-  const decision = session.decisions.at(-1);
-  renderRequirements(session.request);
-  $("candidate-grid").replaceChildren();
-  session.candidates.forEach((candidate) => {
-    const assessment = decision.assessments.find((item) => item.candidate_id === candidate.id);
-    $("candidate-grid").append(renderCard(candidate, assessment, decision, session));
-  });
-  renderDecision(session, decision);
-  renderTimeline(session);
+  $("empty-state").hidden = true;
 }
 
-async function runInvestigation() {
-  setBusy(true, "Checking evidence…");
-  $("error-message").hidden = true;
-  try { render(await api(`/api/sessions/${currentSession.id}/run`, {})); }
-  catch (error) { showError(error); }
-  finally { setBusy(false); }
+async function shoppingRequest(url, options = {}) {
+  let response;
+
+  try {
+    response = await fetch(url, {
+      credentials: "same-origin",
+      ...options,
+    });
+  } catch {
+    throw new Error("Cannot reach Ancilla. Check that the server is running.");
+  }
+
+  if (!response.ok) {
+    if (response.status === 409) {
+      throw new Error("Assessment is already running or completed.");
+    }
+
+    if (response.status === 404) {
+      throw new Error("Shopping session not found.");
+    }
+
+    if (response.status === 502 || response.status === 503) {
+      throw new Error("The shopping service is temporarily unavailable.");
+    }
+
+    throw new Error(`Shopping request failed (HTTP ${response.status}).`);
+  }
+
+  try {
+    return await response.json();
+  } catch {
+    throw new Error("Ancilla returned an invalid response.");
+  }
 }
 
 $("request-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+
+  const request = $("request-text").value.trim();
+  const limit = Number($("product-limit").value);
+
+  if (!request || !Number.isInteger(limit) || limit < 1 || limit > 30) {
+    showError("Enter a valid request and product count between 1 and 30.");
+    return;
+  }
+
   $("error-message").hidden = true;
+  $("requirements").hidden = true;
+  $("results").hidden = true;
+  $("candidate-count").textContent = "";
+
   setBusy(true);
-  try {
-    render(await api("/api/sessions", {
-      text: $("request-text").value,
-      max_investigation_steps: Number($("research-budget").value),
-    }));
-  } catch (error) { showError(error); }
-  finally { setBusy(false); }
-});
+  showProgress("Interpreting your request and discovering products…");
 
-document.querySelectorAll("[data-example]").forEach((button) => {
-  button.addEventListener("click", () => {
-    $("request-text").value = examples[button.dataset.example];
-    $("research-budget").value = "3";
-    $("request-form").requestSubmit();
-  });
-});
-
-async function restore() {
-  let id;
-  try { id = localStorage.getItem("ancilla-session"); } catch { return; }
-  if (!id) return;
-  setBusy(true, "Restoring research…");
   try {
-    const session = await api(`/api/sessions/${encodeURIComponent(id)}`);
-    $("request-text").value = session.request.text;
-    $("research-budget").value = String(session.max_investigation_steps);
-    render(session);
+    // Stage 1: Gemini interpretation + Channel3 discovery.
+    const discovered = await shoppingRequest(
+      "/api/shopping/discover",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ request, limit }),
+      }
+    );
+
+    renderRequirements(discovered.result.requirements);
+
+    renderProducts(
+      discovered.result.products,
+      discovered.result.assessments
+    );
+
+    $("compare-button").textContent = "Analyzing products…";
+
+    // No catalog analysis is necessary without products or textual claims.
+    const requirements = discovered.result.requirements;
+
+    if (
+      discovered.result.products.length === 0 ||
+      (
+        requirements.hard_constraints.length === 0 &&
+        requirements.preferences.length === 0
+      )
+    ) {
+      return;
+    }
+
+    // Stage 2: Assess catalog information.
+    $("candidate-count").textContent = `${discovered.result.products.length} PRODUCTS`;
+
+    $("analysis-status").textContent = "Analyzing catalog claims and unresolved requirements…";
+
+    $("analysis-status").hidden = false;
+
+    try {
+      const assessed = await shoppingRequest(
+        `/api/shopping/${encodeURIComponent(
+          discovered.snapshot_id
+        )}/assess`,
+        {
+          method: "POST",
+        }
+      );
+
+      renderProducts(
+        assessed.result.products,
+        assessed.result.assessments
+      );
+    } catch (error) {
+      showError(
+        "Products were discovered, but AI analysis " +
+        "is temporarily unavailable. Your product listings remain visible."
+      );
+    } finally {
+      $("analysis-status").hidden = true;
+    }
   } catch (error) {
-    if (error.status !== 404) showError(error);
-    else { try { localStorage.removeItem("ancilla-session"); } catch { /* Storage is optional. */ } }
-  } finally { setBusy(false); }
-}
-restore();
+    showError(error.message);
+  } finally {
+    setBusy(false);
+  }
+});

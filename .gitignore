@@ -18,3 +18,18 @@ coverage.xml
 .coverage
 node_modules/
 __MACOSX/
+
+# Local experiments
+scratch/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Additional local tooling
+.mypy_cache/
+htmlcov/
+
+# Local IDE settings
+.idea/

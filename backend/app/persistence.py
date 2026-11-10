@@ -4,6 +4,9 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from uuid import uuid4
+
+from backend.app.services.shopping import ShoppingResult
 
 from .domain.models import ShoppingSession
 
@@ -58,3 +61,152 @@ class SessionRepository:
                 (session.model_dump_json(), session_id, owner_hash),
             )
             return session
+
+
+class LiveShoppingRepository:
+    """Stores browser-owned live shopping snapshots."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS live_shopping (
+                    id TEXT PRIMARY KEY,
+                    owner_hash TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 0
+                )
+                """
+            )
+
+    def create(
+        self,
+        result: ShoppingResult,
+        owner_hash: str,
+    ) -> str:
+        snapshot_id = str(uuid4())
+
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute(
+                """
+                INSERT INTO live_shopping
+                    (id, owner_hash, payload, status, version)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot_id,
+                    owner_hash,
+                    result.model_dump_json(),
+                    "discovered",
+                    0,
+                ),
+            )
+
+        return snapshot_id
+
+    def get(
+        self,
+        snapshot_id: str,
+        owner_hash: str,
+    ) -> tuple[ShoppingResult, str, int]:
+        with closing(sqlite3.connect(self.path)) as connection:
+            row = connection.execute(
+                """
+                SELECT payload, status, version
+                FROM live_shopping
+                WHERE id = ? AND owner_hash = ?
+                """,
+                (snapshot_id, owner_hash),
+            ).fetchone()
+
+        if row is None:
+            raise KeyError(snapshot_id)
+
+        result = ShoppingResult.model_validate_json(row[0])
+
+        return result, row[1], row[2]
+
+    def save_assessment(
+        self,
+        snapshot_id: str,
+        owner_hash: str,
+        result: ShoppingResult,
+        expected_version: int,
+    ) -> bool:
+        """Save an assessment only if the snapshot is unchanged."""
+
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE live_shopping
+                SET payload = ?,
+                    status = 'assessed',
+                    version = version + 1
+                WHERE id = ?
+                  AND owner_hash = ?
+                  AND version = ?
+                  AND status = 'assessing'
+                """,
+                (
+                    result.model_dump_json(),
+                    snapshot_id,
+                    owner_hash,
+                    expected_version,
+                ),
+            )
+
+            return cursor.rowcount == 1
+
+    def reserve_assessment(
+        self,
+        snapshot_id: str,
+        owner_hash: str,
+        expected_version: int,
+    ) -> bool:
+        """Atomically reserve a snapshot for assessment."""
+
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE live_shopping
+                SET status = 'assessing',
+                version = version + 1
+                WHERE id = ?
+                AND owner_hash = ?
+                AND version = ?
+                AND status = 'discovered'
+                """,
+            (snapshot_id, owner_hash, expected_version),
+            )
+
+            return cursor.rowcount == 1
+
+    def release_assessment(
+        self,
+        snapshot_id: str,
+        owner_hash: str,
+        expected_version: int,
+    ) -> bool:
+        """Release a failed assessment reservation."""
+
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE live_shopping
+                SET status = 'discovered',
+                    version = version + 1
+                WHERE id = ?
+                AND owner_hash = ?
+                AND version = ?
+                AND status = 'assessing'
+                """,
+                (snapshot_id, owner_hash, expected_version),
+            )
+
+            return cursor.rowcount == 1
