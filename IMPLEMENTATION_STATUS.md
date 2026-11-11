@@ -1,19 +1,23 @@
 # Ancilla — Implementation Status
 
-**Updated:** 2026-11-11 (pre-push checkpoint)  
+**Updated:** 2026-11-11 (late-evening PayPal checkout checkpoint)  
 **Project:** PayPal AI Hackathon 2026  
-**Development branch (user-reported):** `feature/kernel-investigation`  
+**Development branch (user-reported):** `feature/paypal-checkout` (committed and pushed to GitHub)  
 **Purpose:** Implementation handoff, verification evidence, limitations, and immediate next actions.
 
-> **Scope and authority:** `PRODUCT_SPEC.md` defines intended behavior; `ARCHITECTURE.md` defines architectural goals. This file records implementation progress, not new requirements. It reflects inspected individual modules, user-reported passing tests, and live browser-console results. It is **not** an independent audit of the current complete Git checkout. Verify local Git status and test collection before committing.
+> **Scope and authority:** `PRODUCT_SPEC.md` defines intended behavior; `ARCHITECTURE.md` defines architectural goals. This file records implementation progress, not new requirements. It reflects the earlier repository ZIP, subsequently shared module excerpts, user-reported passing tests, and live browser/terminal results. The ZIP predates the checkout changes; checkout code was developed locally and has **not** been independently re-inspected as a complete current repository. Verify local Git status and test collection before committing.
 
 ## 1. Product goal and current verdict
 
 Ancilla is a **general-purpose, risk-aware shopping agent** using live Channel3 product discovery. Its deterministic policy chooses **RECOMMEND / ASK / INVESTIGATE / ABSTAIN** while keeping evidence sufficiency, uncertainty, and purchase authorization distinct. Its intended differentiator is targeted, bounded information acquisition that can change a decision, rather than merely generating product descriptions. This is an MVP decision heuristic, **not** a calibrated expected-value-of-information optimizer.
 
-**Current result:** The live FastAPI investigation route exists and was exercised with real shopping snapshots. It reserves snapshots, invokes an investigation service, records findings or failures, recalculates policy decisions, and saves history in SQLite. Mocked end-to-end API tests demonstrate `INVESTIGATE → RECOMMEND` and snapshot restoration. **A successful positive decision change using real external evidence through the live FastAPI route remains unverified**, because repeated Gemini 503/504 failures interrupted the recent attempts.
+**Investigation result:** The live FastAPI investigation route exists and was exercised with real shopping snapshots. It reserves snapshots, invokes an investigation service, records findings or failures, recalculates policy decisions, and saves history in SQLite. Mocked end-to-end API tests demonstrate `INVESTIGATE → RECOMMEND` and snapshot restoration. **A successful positive decision change using real external evidence through the live FastAPI route remains unverified**, because repeated Gemini 503/504 failures interrupted the recent attempts.
 
 **Live negative-path evidence:** A real snapshot preserved failed investigation records, first remained `INVESTIGATE` for a different candidate, then transitioned to `ABSTAIN` after two `ServerError` failures consumed the investigation budget. Snapshot retrieval after browser refresh returned HTTP 200 with persisted history and decision. This is a correct conservative failure path, **not** successful product-claim verification.
+
+**Checkout result (new):** The PayPal Sandbox backend now includes a controlled-offer registry, immutable purchase manifests, browser-owned snapshot validation, optimistic version binding, order/capture reservations, explicit authorization acknowledgment, PayPal Orders v2 create/get/capture adapters, and strict approval/capture-response validation. User-reported deterministic tests pass, including mocked HTTP authorization-to-capture. **Live Sandbox authentication, manifest issuance, and order creation were verified; a US Sandbox personal buyer completed the hosted approval flow and returned to Ancilla. PayPal API retrieval of that order returned HTTP 404 `RESOURCE_NOT_FOUND`, and no live capture was verified.** Do not claim a completed captured transaction.
+
+**Urgent timeline:** Hackathon submission deadline **2026-11-13 01:30 IST**; end-semester exams start November 13. Aim to submit by **November 12 22:30 IST** and preserve sleep and study time.
 
 ## 2. Implemented capabilities
 
@@ -37,7 +41,7 @@ Ancilla is a **general-purpose, risk-aware shopping agent** using live Channel3 
 | Gemini evidence retry | Implemented and tested | At most two model requests for evidence assessment; retries 503/504 only, two-second delay; SDK attempts set to one. |
 | Async boundary | Implemented and tested | Synchronous Gemini evidence call runs in Starlette worker thread; cancellation does not necessarily stop underlying call. |
 | Frontend | Existing progressive product cards and decision panel | Browser refresh still resets visible UI; backend snapshot survives. Investigation history presentation not integrated. |
-| PayPal Sandbox checkout | Not implemented | No purchase authorization or transaction trust gate yet. |
+| PayPal Sandbox checkout | Backend implemented; mocked capture flow tested; live order creation verified | Controlled Sandbox offer only; hosted buyer flow completed, but live order retrieval returned 404 and capture is unverified. Frontend missing. |
 | Elastic, AG Studio / AG Grid, deployment | Not completed/verified | Treat as future work; don't claim sponsor integration from plans alone. |
 
 ## 3. Key files and boundaries
@@ -50,6 +54,12 @@ Ancilla is a **general-purpose, risk-aware shopping agent** using live Channel3 
 - `backend/app/providers/tavily.py`: source discovery; `providers/kernel.py`: browser retrieval and safety boundary; `providers/gemini.py`: structured interpretation, catalog and evidence assessment, bounded evidence retry.
 - `backend/app/domain/products.py`: products, brands, offers, prices, categories and variants. `Offer.url` supplies catalog-linked retailer-host provenance, **not** independent verification.
 - `backend/app/persistence.py`: SQLite snapshot JSON and optimistic reservation/save/release operations.
+- `backend/app/domain/checkout.py`: frozen `PurchaseManifest`, recommendation eligibility and manifest issuance.
+- `backend/app/domain/controlled_offers.py`: server-side controlled-offer contracts, JSON loading, deny-by-default resolution.
+- `backend/app/checkout_persistence.py`: SQLite manifest issuance, snapshot-version binding, order and capture reservations, explicit authorization timestamp and captured transaction persistence.
+- `backend/app/providers/paypal.py`: Sandbox OAuth, Orders v2 create/get/capture, approval URL allowlisting, approved-order and capture validation.
+- `backend/app/main.py`: `/api/checkout/manifests`, `/api/checkout/orders`, `/api/checkout/authorize`, `/api/checkout/capture` routes (user-reported); `/api/health` still advertises `checkout_available: false` pending complete checkout experience.
+- `backend/tests/test_checkout.py`, `test_checkout_persistence.py`, `test_paypal.py`, and updated `test_api.py`: contract, persistence, API and mocked provider/capture tests.
 - `backend/tests/`: deterministic policy, catalog merge, investigation, provider, persistence and API tests. Include these in version control.
 
 ## 4. Live verification chronology
@@ -61,10 +71,25 @@ Ancilla is a **general-purpose, risk-aware shopping agent** using live Channel3 
 5. Another live snapshot accumulated two failed attempts (`ServerError`), and policy moved to `abstain`. The earlier observed provider error included 504 `DEADLINE_EXCEEDED`; subsequent failures were repeated Gemini 503 `UNAVAILABLE`.
 6. Client timeout increased from 20 s to 60 s. Evidence assessment gained one bounded retry on 503/504 and was moved to a worker thread. Tests passed, but a later real attempt still returned `failed`, `failure_category=transient_provider_failure`; another attempt ended in `abstain`. **No accepted external finding changed a live FastAPI shopping decision in these latest runs.**
 
+## 4A. PayPal development and live verification (2026-11-11)
+
+1. Implemented `PayPalSandboxClient` OAuth authentication and verified a live Sandbox access token.
+2. Added frozen `PurchaseManifest` with UUID, snapshot/product/offer identity, fixed USD amount, quantity, expiry and exact-total validation. Added recommendation gate and a deny-by-default controlled-offer registry. The demo JSON configuration was local and specific to one Channel3-discovered product; it must not be presented as an actual retailer/merchant offer.
+3. Added atomic SQLite manifest issuance against browser-owned, `assessed` snapshots, with version binding. Added one-time order creation and capture reservations, persisted PayPal order/capture IDs, and `authorized_at` requiring explicit manifest-term acknowledgment. Added API routes for manifest, order, authorization and capture. Existing `GET`/frontend flow does not yet present the complete checkout.
+4. Mocked provider tests verify OAuth request, exact amount/idempotency headers, approved-order matching, capture amount/status/currency and Sandbox approval URL host. Mocked FastAPI test verifies authorized capture persistence and rejects repeat capture. User repeatedly reported passing Ruff and pytest; exact latest full-suite count is not independently recorded (earlier run showed 234 passing before further tests).
+5. Live Channel3 shopping snapshot `8288b011-7de7-4f16-a3c7-0db5a69b068a` yielded `RECOMMEND` for product `7Y8R6cM`, **HP 14-inch FHD IPS Anti-Glare Display Laptop PC**, following a request for laptops under $1,000 with long battery life and good displays. Its individual preference-evidence quality was **not** audited. A controlled **$1.00 USD Sandbox demonstration offer** was configured; this is not the retailer's actual price or evidence of merchant ownership of the laptop.
+6. Live manifest creation returned HTTP 201, and PayPal Orders v2 returned HTTP 201 with an approval URL. Initial order `50T45393J1701784U` existed in PayPal with status `CREATED`. Adding `payment_source.paypal.experience_context` caused PayPal to return `PAYER_ACTION_REQUIRED`; the adapter initially rejected it with a 502, then was corrected to accept `CREATED` or `PAYER_ACTION_REQUIRED`, with a passing test. Some earlier manifests remained stuck in `creating_order` after adapter rejection.
+7. Initial hosted checkout reported a currency-acceptance error with an India Sandbox merchant. A new US Sandbox business account and REST app were created, and a US Sandbox personal buyer completed the hosted flow in a private window. PayPal redirected to `/?token=7UG04986HH072690L&PayerID=...`. **This indicates hosted buyer flow completion but is not API proof of approval or capture.**
+8. SQLite contains `7UG04986HH072690L` for manifest `56f7354a-a4df-4254-b7ed-21c6980e62ce`, status `awaiting_approval`, `authorized_at=NULL`. PayPal Orders v2 GET under the tested credentials returned HTTP 404 `RESOURCE_NOT_FOUND` / `INVALID_RESOURCE_ID` even after explicit `.env` override and restarting FastAPI. Exact merchant-credential identity across order creation and readback was **not conclusively established**. No capture endpoint was called successfully; no live capture ID is verified. Other observed rows include order `90U8357309124010N` awaiting approval, and manifests `27da3b35-0ab6-4185-bf42-94dc1672aa1b` and `2ea5d012-dcd6-4bdf-aef9-deee9c3b42a0` stuck in `creating_order`.
+9. Intermittent Gemini 503 persisted in live shopping assessment (one assess request returned 503, a later assessment returned HTTP 200). This does not verify the previously missing live positive KERNEL investigation path.
+
 ## 5. Known issues and limitations
 
-### P0 — Address before claiming a complete live investigation or deploying publicly
+### P0 — Address before claiming a complete live investigation, completed checkout, or deploying publicly
 
+0. **Checkout incomplete:** Live PayPal buyer approval has not been verified via Orders API (404 for the recorded order), and no live capture is verified. Do not present the hosted redirect as a completed transaction. Confirm merchant/app identity and order lifecycle before any further capture attempt. The browser checkout UI and return-state restoration are missing.
+0a. **Checkout security and recovery:** Existing same-origin middleware accepts requests with no `Origin`; strengthen CSRF protections before public deployment. Capture reservation occurs before remote approval verification, so premature capture attempts can strand `capturing`. Uncertain order/capture outcomes need reconciliation, not blind retries. Authorization acknowledgment read and write are separate operations; bind the exact acknowledged terms atomically. Current `authorized_at` proves an API action was recorded, not independently that a human reviewed terms. The 10-minute manifest expiry can outlast neither prolonged buyer approval nor stalled flow; define explicit expiry semantics. Avoid auto-capture from redirect parameters.
+0b. **Controlled merchant claim:** `merchant_id` is descriptive metadata and not verified against the PayPal business account; $1.00 test offer is a simulated checkout associated with a real discovered product, not an actual HP laptop sale. Do not imply arbitrary Channel3 offers can be purchased through Ancilla.
 1. **Gemini availability:** repeated 503 `UNAVAILABLE` (and earlier 504) prevented successful recent live evidence assessment. Retrying once and increasing timeout did not eliminate this. Measure stage, latency, model and input size; test alternative configured evidence model only with controlled evaluation. Do not claim external outage is fixed.
 2. **Incomplete live positive verification:** need one real FastAPI investigation with accepted, relevant evidence and persisted reassessment; mocked positive test alone is insufficient.
 3. **Failure accounting:** transient provider errors currently consume the same two-investigation budget as completed evidence research. A bounded provider retry exists, but there is no separate durable per-provider-call budget or retry ledger. Never exclude failures from the budget without another hard cap.
@@ -81,12 +106,12 @@ Ancilla is a **general-purpose, risk-aware shopping agent** using live Channel3 
 11. **Policy sophistication:** bounded first-eligible mandatory-claim heuristic, not calibrated confidence, measured utility, or full value-of-information optimization. Conservative ties/conflicts can yield `ABSTAIN`.
 12. **Frontend persistence:** backend snapshots restore after refresh, but frontend doesn't automatically remember/reload snapshot ID and UI state. Investigation trace, failure category and before/after decisions need user-facing display.
 13. **Product-category evaluation:** real investigation examples emphasize headphones; synthetic tests include laptops. Expand coverage across categories and variants.
-14. **Checkout and sponsor deliverables:** explicit PayPal Sandbox authorization/trust gate, Elastic and AG Studio/AG Grid remain to be implemented/verified. No real-world checkout is authorized by a recommendation.
+14. **Sponsor deliverables:** PayPal Sandbox backend and authorization gate are implemented, but the live capture and browser UI are incomplete; Elastic and AG Studio/AG Grid remain unimplemented/unverified. No real-world checkout is authorized by a recommendation.
 15. **Legacy fixture overlap:** old fixture endpoints and shopping paths coexist; avoid confusing them with live Channel3 flows or counting them as live integration evidence.
 
 ## 6. Tests and verification status
 
-**User-reported:** Focused and full backend tests passed after each recent change, including source-provenance negative tests, provider failure persistence, error classification, bounded Gemini retries and worker-thread execution. Earlier suite output showed 184 passed / 1 failed before an intentionally changed `claim_unresolved` assertion was updated; later tests passed. **Current exact count was not captured**, and this document does not independently rerun the latest checkout.
+**User-reported:** Focused and full backend tests passed after each recent change, including source-provenance negative tests, provider failure persistence, error classification, bounded Gemini retries and worker-thread execution. Earlier suite output showed 184 passed / 1 failed before an intentionally changed `claim_unresolved` assertion was updated; later tests passed. **Latest exact count was not captured**; the user reported 234 passing after adding the checkout order endpoint, followed by further passing focused/full runs. This document does not independently rerun the latest checkout.
 
 Relevant tests (names/locations from the development conversation):
 
@@ -98,6 +123,7 @@ Relevant tests (names/locations from the development conversation):
 - `test_external_evidence.py`: Gemini evidence grounding and bounded retry behavior.
 - `test_api.py`: live mocked API positive/negative provenance, persistence, failure and duplicate-attempt behavior; legacy fixture API tests.
 - `test_kernel_provider.py`, `test_tavily_provider.py`: provider behavior and safety contracts.
+- `test_checkout.py`, `test_checkout_persistence.py`, `test_paypal.py`: manifest contracts, controlled offers, ownership, atomic reservation, authorization, mocked order creation and capture, response validation. Checkout route changes also required updating a legacy `test_api.py` assertion from 404 to 422 for malformed order requests.
 
 Before commit:
 
@@ -110,14 +136,21 @@ git status --short
 
 If frontend code changed, also run `node --check frontend/app.js`. No live provider calls are needed for these checks.
 
-## 7. Git checkpoint and recommended next work
+## 7. Git checkpoint, remaining work, and handoff
 
-**Branch:** `feature/kernel-investigation` (user-reported; verify with `git branch --show-current`). The previous `feature/uncertainty-aware-agent` branch was reportedly merged and deleted. The current KERNEL branch has **not** been independently confirmed pushed or merged.
+**Git (user-reported):** `feature/kernel-investigation` was pushed at commit `790ed1f` (remote tracking matched when inspected); `main` was at `3dd728f` then. A new `feature/paypal-checkout` branch was created from the KERNEL branch, and the user reports committing and pushing the PayPal foundation and a later checkout checkpoint. **Neither branch is confirmed merged into `main`.** Check `git status --short`, `git branch -vv`, and recent commits before any merge. Do not accidentally stage untracked root-level experimental `test_*.py` scripts, `.env`, SQLite database, or local demo-only `controlled_offers.json` without reviewing its purpose.
 
-**Recommended checkpoint commit:** `feat: integrate uncertainty-aware external investigation`.
+**Deadline:** 2026-11-13 01:30 IST; target completed submission by 2026-11-12 22:30 IST. End-semester exams begin November 13. Protect study time and sleep; do not allow provider debugging to dominate the remaining window.
 
-Stage source code, documentation and **all legitimate tracked/untracked backend test `.py` files**. Do not stage `.env`, API keys, `.venv`, SQLite databases, `__pycache__`, `.pytest_cache`, `.ruff_cache`, browser recordings or temporary probe output. Review `git diff --cached --stat` and `git diff --cached` before committing. A passing test suite does not imply a file is tracked.
+**Submission-critical next steps (in order):**
 
-**Next priorities:** (1) make a clean checkpoint commit and push; (2) investigate recurring Gemini 503s with bounded diagnostics and verify a positive live API evidence transition; (3) frontend snapshot restoration and investigation timeline; (4) PayPal Sandbox controlled-offer authorization and checkout; (5) sponsor integrations, deployment, and category-diverse evaluation. Merge readiness should be judged separately from checkpoint readiness.
+1. **Investigation UI:** display deterministic decision, target claim, retrieved source/excerpt, finding status, failures and before/after decision history. Clearly distinguish catalog claims from verified external evidence. Keep honest fallback when Gemini returns 503.
+2. **Checkout UI:** clearly label controlled $1.00 USD Sandbox demonstration offer; display full manifest; require deliberate exact-term acknowledgment; provide PayPal approval link and safe return-state handling; never auto-capture from `token`/`PayerID`. Show incomplete/uncertain payment states honestly.
+3. **Snapshot restoration:** persist browser-side snapshot ID and restore through existing owner-scoped GET after refresh.
+4. **Targeted verification:** run Ruff and pytest; test negative checkout cases and real UI flow. Resolve the PayPal order 404 only with a bounded, evidence-based diagnostic. Do not mark a payment `captured` without successful API verification and persisted capture ID.
+5. **Demo and submission:** reserve 2–3 hours to record, edit, upload and submit. Demonstrate `RECOMMEND`, `INVESTIGATE`/`ABSTAIN`, genuine evidence and safe checkout separation. Explicitly state live-vs-mocked limitations. Check hackathon submission rules.
+6. **Conditional sponsor tools:** AG Grid comparison view if it can be integrated meaningfully in ~1–2 hours; Elastic evidence indexing/search only if the essential flow and demo are secure and time remains (~2–3 hours). Do not claim sponsor integrations that are merely planned. Deployment only if required or quick and safe.
 
-**Handoff:** For a new session, provide the latest repository ZIP plus `PRODUCT_SPEC.md`, `ARCHITECTURE.md`, and this file. Inspect current code before proposing edits, preserve working tests, and distinguish mocked integration proof from live-provider verification.
+**Deferred beyond submission:** calibrated uncertainty/VOI, full multi-source evidence ledger, comprehensive crash recovery and production payments, exhaustive category benchmarks, broad refactoring.
+
+**Handoff:** Bring the latest actual repository checkout/ZIP plus `PRODUCT_SPEC.md`, `ARCHITECTURE.md`, and this status file to the next session. The old ZIP predates PayPal development. Inspect current code before suggesting edits; the repository, not this status report, is the source of truth for implemented behavior.
