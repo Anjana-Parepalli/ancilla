@@ -1,4 +1,4 @@
-
+import logging
 import re
 from typing import Any
 
@@ -15,9 +15,11 @@ from backend.app.domain.catalog_assessment import (
 )
 from backend.app.domain.products import Product
 
+logger = logging.getLogger(__name__)
+
 FIELD_PATTERN = re.compile(
     r"^(description|title|key_features\[\d+\]|"
-    r"structured_attributes(?:\.[A-Za-z_][A-Za-z0-9_]*)*)$"
+    r"structured_attributes(?:\.[A-Za-z0-9_-]+)*)$"
 )
 
 
@@ -79,12 +81,21 @@ def validate_catalog_claim(
         not valid_fields
         or len(valid_fields) != len(claim.evidence_fields)
     ):
+        logger.warning(
+            "Catalog evidence validation failed: "
+            "product_id=%s claim=%s referenced=%s valid=%s",
+            product.id,
+            claim.claim,
+            claim.evidence_fields,
+            valid_fields,
+        )
+                
         return ClaimAssessment(
             claim=claim.claim,
             status=ClaimStatus.INSUFFICIENT,
             explanation=(
-                "Gemini's catalog evidence references could "
-                "not all be validated."
+                "Some catalog evidence references could not "
+                "be validated. This claim remains unresolved."
             ),
             evidence_origin=EvidenceOrigin.NONE,
         )
