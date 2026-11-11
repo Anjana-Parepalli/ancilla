@@ -26,6 +26,12 @@ from .providers.catalog import FixtureCatalog
 from .providers.channel3 import Channel3Client
 from .providers.gemini import GeminiClient
 from .providers.kernel import KernelBrowserProvider
+from .providers.paypal import (
+    PayPalSandboxClient,
+    extract_sandbox_approval_url,
+    validate_approved_order,
+    validate_capture_result,
+)
 from .providers.tavily import TavilySearchProvider
 from .services.investigation import (
     InvestigationResult,
@@ -56,6 +62,19 @@ class LiveShoppingResponse(BaseModel):
 class CheckoutManifestInput(BaseModel):
     snapshot_id: UUID
     offer_id: str = Field(min_length=1)
+
+class CheckoutOrderInput(BaseModel):
+    manifest_id: UUID
+
+class CheckoutCaptureInput(BaseModel):
+    manifest_id: UUID
+
+class CheckoutAuthorizationInput(BaseModel):
+    manifest_id: UUID
+    acknowledged_total: str
+    acknowledged_currency: str
+    acknowledged_offer_id: str
+    confirm: bool
 
 def select_investigation_target(
     shopping: ShoppingResult,
@@ -627,6 +646,197 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
             raise HTTPException(
                 status_code=409,
                 detail=str(error),
+            ) from error
+
+    @app.post("/api/checkout/orders", status_code=201)
+    def create_checkout_order(
+        payload: CheckoutOrderInput,
+        request: Request,
+    ):
+        owner = owner_hash(request)
+        manifest_id = str(payload.manifest_id)
+
+        try:
+            manifest = checkout_repository.reserve_order_creation(
+                manifest_id=manifest_id,
+                owner_hash=owner,
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=409,
+                detail=str(error),
+            ) from error
+
+        try:
+            paypal = PayPalSandboxClient()
+            order = paypal.create_order(manifest)
+
+            approval_url = extract_sandbox_approval_url(order)
+
+            checkout_repository.record_paypal_order(
+                manifest_id=manifest_id,
+                owner_hash=owner,
+                paypal_order_id=order["id"],
+            )
+
+            return {
+                "manifest_id": manifest_id,
+                "paypal_order_id": order["id"],
+                "status": "awaiting_approval",
+                "approval_url": approval_url,
+            }
+
+        except (requests.RequestException, ValueError) as error:
+            logger.exception(
+                "PayPal order creation failed for manifest %s",
+                manifest_id,
+            )
+
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "PayPal order creation could not be completed. "
+                    "The manifest remains reserved to prevent "
+                    "duplicate orders."
+                ),
+            ) from error
+
+    
+    @app.post("/api/checkout/authorize")
+    def authorize_checkout(
+        payload: CheckoutAuthorizationInput,
+        request: Request,
+    ):
+        owner = owner_hash(request)
+        manifest_id = str(payload.manifest_id)
+
+        if payload.confirm is not True:
+            raise HTTPException(
+                status_code=400,
+                detail="Explicit purchase confirmation is required",
+            )
+
+        try:
+            manifest = checkout_repository.get_manifest_for_authorization(
+                manifest_id,
+                owner,
+            )
+
+            if (
+                payload.acknowledged_total != f"{manifest.total:.2f}"
+                or payload.acknowledged_currency != manifest.currency
+                or payload.acknowledged_offer_id != manifest.controlled_offer_id
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Purchase acknowledgment does not match manifest",
+                )
+
+            checkout_repository.authorize_capture(
+                manifest_id,
+                owner,
+            )
+
+            return {
+                "manifest_id": manifest_id,
+                "status": "authorized",
+            }
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=409,
+                detail=str(error),
+            ) from error
+
+    @app.post("/api/checkout/capture")
+    def capture_checkout_order(
+        payload: CheckoutCaptureInput,
+        request: Request,
+    ):
+        owner = owner_hash(request)
+        manifest_id = str(payload.manifest_id)
+
+        try:
+            manifest, order_id = checkout_repository.reserve_capture(
+                manifest_id=manifest_id,
+                owner_hash=owner,
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=409,
+                detail=str(error),
+            ) from error
+
+        try:
+            paypal = PayPalSandboxClient()
+
+            order = paypal.get_order(order_id)
+
+            validate_approved_order(
+                order=order,
+                manifest=manifest,
+                expected_order_id=order_id,
+            )
+
+        except ValueError as error:
+            logger.warning(
+                "PayPal approval validation failed for manifest %s: %s",
+                manifest_id,
+                error,
+            )
+            raise HTTPException(
+                status_code=409,
+                detail=str(error),
+            ) from error
+
+        except requests.RequestException as error:
+            logger.exception(
+                "PayPal approval retrieval failed for manifest %s",
+                manifest_id,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail="Could not verify PayPal buyer approval.",
+            ) from error
+
+        try:
+            result = paypal.capture_order(
+                order_id=order_id,
+                manifest=manifest,
+            )
+
+            capture_id = validate_capture_result(
+                result=result,
+                manifest=manifest,
+                expected_order_id=order_id,
+            )
+
+            checkout_repository.record_capture(
+                manifest_id=manifest_id,
+                owner_hash=owner,
+                capture_id=capture_id,
+            )
+
+            return {
+                "manifest_id": manifest_id,
+                "paypal_order_id": order_id,
+                "paypal_capture_id": capture_id,
+                "status": "captured",
+            }
+
+        except (requests.RequestException, ValueError) as error:
+            logger.exception(
+                "PayPal capture failed or could not be verified "
+                "for manifest %s",
+                manifest_id,
+            )
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "Payment capture could not be verified. "
+                    "The manifest remains reserved; do not retry "
+                    "without reconciliation."
+                ),
             ) from error
 
     @app.get(

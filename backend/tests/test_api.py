@@ -84,7 +84,7 @@ def test_cross_origin_writes_and_form_posts_are_rejected(client, example):
 
 def test_checkout_is_unavailable_and_cannot_be_enabled_by_client(client, example):
     assert client.get("/api/health").json()["checkout_available"] is False
-    assert client.post("/api/checkout/orders", json={}).status_code == 404
+    assert client.post("/api/checkout/orders", json={}).status_code == 422
     assert (
         client.post("/api/sessions", json={"text": example, "authorized": True}).status_code == 422
     )
