@@ -7,7 +7,9 @@ from backend.app.domain.assessment import (
     ClaimAssessment,
     ClaimStatus,
     EvidenceOrigin,
+    ExternalEvidenceFinding,
     Feasibility,
+    ProductMatch,
 )
 from backend.app.domain.catalog_assessment import (
     CatalogClaim,
@@ -185,3 +187,99 @@ def merge_catalog_assessment(
             "independently verified."
         ),
     )
+
+
+def merge_external_evidence(
+    assessment: CandidateAssessment,
+    finding: ExternalEvidenceFinding,
+    source_url: str,
+    origin: EvidenceOrigin,
+) -> CandidateAssessment:
+    """Merge one validated external finding into a mandatory claim."""
+
+    if not any(
+        claim.claim == finding.claim
+        for claim in assessment.hard_constraints
+    ):
+        raise ValueError(
+            "External evidence claim does not match a mandatory requirement"
+        )
+
+    if finding.product_match != ProductMatch.MATCH:
+        return assessment.model_copy(deep=True)
+
+    updated = assessment.model_copy(deep=True)
+
+    for index, existing in enumerate(updated.hard_constraints):
+        if existing.claim != finding.claim:
+            continue
+
+        if finding.status in {
+            ClaimStatus.UNKNOWN,
+            ClaimStatus.INSUFFICIENT,
+        }:
+            return updated
+
+        if finding.status == ClaimStatus.CONFLICTING:
+            new_status = ClaimStatus.CONFLICTING
+        elif existing.status in {
+            ClaimStatus.UNKNOWN,
+            ClaimStatus.INSUFFICIENT,
+        }:
+            new_status = finding.status
+        elif existing.status == finding.status:
+            new_status = existing.status
+        else:
+            new_status = ClaimStatus.CONFLICTING
+
+        updated.hard_constraints[index] = ClaimAssessment(
+            claim=existing.claim,
+            status=new_status,
+            explanation=(
+                f"Previous assessment: {existing.explanation} "
+                f"External evidence: {finding.explanation}"
+            ),
+            source_urls=list(
+                dict.fromkeys(
+                    [*existing.source_urls, source_url]
+                )
+            ),
+            evidence_origin=origin,
+        )
+        break
+    else:
+        raise ValueError(
+            "External evidence claim does not match a mandatory requirement"
+        )
+
+    statuses = [
+        claim.status
+        for claim in updated.hard_constraints
+    ]
+
+    if ClaimStatus.CONTRADICTED in statuses:
+        updated.feasibility = Feasibility.VIOLATED
+    elif all(
+        status == ClaimStatus.SUPPORTED
+        for status in statuses
+    ):
+        updated.feasibility = Feasibility.SATISFIED
+    else:
+        updated.feasibility = Feasibility.UNRESOLVED
+
+    updated.important_unknowns = [
+        claim.claim
+        for claim in updated.hard_constraints
+        if claim.status in {
+            ClaimStatus.UNKNOWN,
+            ClaimStatus.INSUFFICIENT,
+            ClaimStatus.CONFLICTING,
+        }
+    ]
+
+    updated.explanation = (
+        "Assessment updated using external evidence. "
+        "Original catalog assessment explanations are retained."
+    )
+
+    return updated

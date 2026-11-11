@@ -13,6 +13,8 @@ class ClaimStatus(StrEnum):
 
 class EvidenceOrigin(StrEnum):
     CATALOG = "catalog"
+    MANUFACTURER = "manufacturer"
+    RETAILER = "retailer"
     INDEPENDENT = "independent"
     NONE = "none"
 
@@ -31,6 +33,22 @@ class ClaimAssessment(BaseModel):
     explanation: str
     source_urls: list[str] = Field(default_factory=list)
     evidence_origin: EvidenceOrigin = EvidenceOrigin.NONE
+
+
+class ProductMatch(StrEnum):
+    MATCH = "match"
+    MISMATCH = "mismatch"
+    UNCERTAIN = "uncertain"
+
+
+class ExternalEvidenceFinding(BaseModel):
+    """Model interpretation of one retrieved external source."""
+
+    product_match: ProductMatch
+    claim: str
+    status: ClaimStatus
+    evidence_excerpt: str | None = None
+    explanation: str
 
 
 class CandidateAssessment(BaseModel):

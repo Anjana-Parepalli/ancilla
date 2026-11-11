@@ -14,13 +14,28 @@ from google.genai.errors import ServerError
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .domain.assessment import DecisionAction, EvidenceOrigin
 from .domain.models import RequestInput, ShoppingSession, TimelineEvent
+from .domain.policy import decide_live
 from .orchestrator import Orchestrator
 from .persistence import LiveShoppingRepository, SessionRepository
 from .providers.catalog import FixtureCatalog
 from .providers.channel3 import Channel3Client
 from .providers.gemini import GeminiClient
-from .services.shopping import ShoppingResult, ShoppingService
+from .providers.kernel import KernelBrowserProvider
+from .providers.tavily import TavilySearchProvider
+from .services.investigation import (
+    InvestigationResult,
+    InvestigationService,
+    classify_investigation_failure,
+    classify_source_origin,
+)
+from .services.shopping import (
+    ShoppingResult,
+    ShoppingService,
+    apply_investigation_result,
+    build_investigation_context,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 COOKIE = "ancilla_owner"
@@ -34,6 +49,49 @@ class LiveShoppingResponse(BaseModel):
     snapshot_id: str
     status: str
     result: ShoppingResult
+
+def select_investigation_target(
+    shopping: ShoppingResult,
+) -> tuple[str, str]:
+    """Select an investigation target using Ancilla's policy."""
+
+    decision = decide_live(
+        requirements=shopping.requirements,
+        assessments=shopping.assessments,
+        context=build_investigation_context(shopping),
+    )
+
+    if (
+        decision.action != DecisionAction.INVESTIGATE
+        or not decision.candidate_id
+        or not decision.investigation_target
+    ):
+        raise ValueError(
+            "No policy-authorized investigation is available"
+        )
+
+    matching_products = [
+        product
+        for product in shopping.products
+        if product.id == decision.candidate_id
+    ]
+
+    matching_assessments = [
+        assessment
+        for assessment in shopping.assessments
+        if assessment.product_id == decision.candidate_id
+    ]
+
+    if (
+        len(matching_products) != 1
+        or len(matching_assessments) != 1
+    ):
+        raise ValueError(
+            "Investigation target has invalid product or "
+            "assessment identity"
+        )
+
+    return decision.candidate_id, decision.investigation_target
 
 def owner_hash(request: Request) -> str:
     token = request.cookies.get(COOKIE)
@@ -301,6 +359,15 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
 
             assessed = service.assess(discovered)
 
+            assessed.decision = decide_live(
+                requirements=assessed.requirements,
+                assessments=assessed.assessments,
+                context=build_investigation_context(
+                    assessed,
+                    max_investigations=2,
+                ),
+            )
+
         except ServerError as error:
             logger.warning(
                 "Gemini catalog assessment unavailable: %s",
@@ -362,6 +429,161 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
             snapshot_id=snapshot_key,
             status="assessed",
             result=assessed,
+        )
+
+    
+    @app.post(
+        "/api/shopping/{snapshot_id}/investigate",
+        response_model=LiveShoppingResponse,
+    )
+    async def investigate_shopping(
+        snapshot_id: UUID,
+        request: Request,
+    ):
+        owner = owner_hash(request)
+        snapshot_key = str(snapshot_id)
+
+        try:
+            shopping, status, version = live_repository.get(
+                snapshot_key,
+                owner,
+            )
+        except KeyError as error:
+            raise HTTPException(
+                status_code=404,
+                detail="Shopping session not found.",
+            ) from error
+
+        if status != "assessed":
+            raise HTTPException(
+                status_code=409,
+                detail="Shopping session is not ready for investigation.",
+            )
+
+        try:
+            product_id, claim = select_investigation_target(shopping)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=409,
+                detail=str(error),
+            ) from error
+
+        product = next(
+            item for item in shopping.products
+            if item.id == product_id
+        )
+
+        reserved = live_repository.reserve_investigation(
+            snapshot_id=snapshot_key,
+            owner_hash=owner,
+            expected_version=version,
+        )
+
+        if not reserved:
+            raise HTTPException(
+                status_code=409,
+                detail="Investigation is already in progress.",
+            )
+
+        try:
+            service = InvestigationService(
+                search_provider=TavilySearchProvider(),
+                browser_provider=KernelBrowserProvider(),
+                evidence_assessor=GeminiClient(),
+            )
+
+            investigation = await service.investigate_and_assess(
+                product,
+                claim,
+            )
+
+            # Manufacturer provenance must not be assigned merely
+            # because a webpage was successfully retrieved.
+            origin = EvidenceOrigin.NONE
+
+            if investigation.page is not None:
+                origin = classify_source_origin(
+                    product=product,
+                    source_url=investigation.page.url,
+                )
+
+            # Until general source classification is implemented,
+            # do not merge evidence from unclassified sources.
+            if (
+                investigation.outcome == "assessed"
+                and origin == EvidenceOrigin.NONE
+            ):
+                investigation = investigation.model_copy(
+                    update={
+                        "outcome": "source_provenance_unverified",
+                    }
+                )
+
+            updated = apply_investigation_result(
+                shopping=shopping,
+                product_id=product_id,
+                claim=claim,
+                investigation=investigation,
+                origin=origin,
+            )
+
+        except Exception as error:
+            logger.exception("External investigation failed")
+
+            # Preserve the failed attempt and the existing assessments.
+            failed = InvestigationResult(
+                product_name=product.title,
+                claim=claim,
+                search_query="",
+                attempted_urls=[],
+                outcome="failed",
+            )
+
+            try:
+                updated = apply_investigation_result(
+                    shopping=shopping,
+                    product_id=product_id,
+                    claim=claim,
+                    investigation=failed,
+                    origin=EvidenceOrigin.NONE,
+                )
+                updated.investigations[-1].failure_reason = (
+                    type(error).__name__
+                )
+                updated.investigations[-1].failure_category = (
+                    classify_investigation_failure(error)
+                )
+            except Exception:
+                logger.exception(
+                    "Could not construct failed investigation record"
+                )
+                live_repository.release_investigation(
+                    snapshot_key,
+                    owner,
+                    expected_version=version + 1,
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail="Investigation failed.",
+                ) from error
+
+        saved = live_repository.save_investigation(
+            snapshot_id=snapshot_key,
+            owner_hash=owner,
+            result=updated,
+            expected_version=version + 1,
+        )
+
+        if not saved:
+            raise HTTPException(
+                status_code=409,
+                detail="Shopping session changed during investigation.",
+            )
+
+        return LiveShoppingResponse(
+            snapshot_id=snapshot_key,
+            status="assessed",
+            result=updated,
         )
 
     @app.get(

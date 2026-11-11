@@ -2,7 +2,10 @@ import pytest
 
 from backend.app.domain.requirements import ShoppingRequirements
 from backend.app.persistence import LiveShoppingRepository
-from backend.app.services.shopping import ShoppingResult
+from backend.app.services.shopping import (
+    InvestigationRecord,
+    ShoppingResult,
+)
 
 
 @pytest.fixture
@@ -209,3 +212,241 @@ def test_failed_assessment_can_be_retried(
 
     assert status == "assessing"
     assert version == 3
+
+
+def create_assessed_snapshot(repository, shopping_result):
+    """Create a snapshot ready for investigation."""
+
+    snapshot_id = repository.create(
+        shopping_result,
+        owner_hash="owner-1",
+    )
+
+    assert repository.reserve_assessment(
+        snapshot_id,
+        "owner-1",
+        expected_version=0,
+    )
+
+    assert repository.save_assessment(
+        snapshot_id,
+        "owner-1",
+        shopping_result,
+        expected_version=1,
+    )
+
+    return snapshot_id
+
+
+def test_investigation_persists_after_reload(
+    repository,
+    shopping_result,
+):
+    snapshot_id = create_assessed_snapshot(
+        repository,
+        shopping_result,
+    )
+
+    assert repository.reserve_investigation(
+        snapshot_id,
+        "owner-1",
+        expected_version=2,
+    )
+
+    updated = shopping_result.model_copy(deep=True)
+
+    updated.investigations.append(
+        InvestigationRecord(
+            product_id="cubitt-test",
+            claim="Supports active noise cancellation",
+            outcome="assessed",
+            source_url=(
+                "https://cubittofficial.com/products/power-headphones"
+            ),
+            source_title="Cubitt Power Headphones",
+            evidence_excerpt="Hybrid Active Noise Cancellation (ANC)",
+            evidence_explanation="Manufacturer explicitly lists ANC.",
+            finding_status="supported",
+            product_match="match",
+            retrieved_at="2026-11-11T08:24:34Z",
+        )
+    )
+
+    assert repository.save_investigation(
+        snapshot_id,
+        "owner-1",
+        updated,
+        expected_version=3,
+    )
+
+    restored, status, version = repository.get(
+        snapshot_id,
+        "owner-1",
+    )
+
+    assert status == "assessed"
+    assert version == 4
+    assert len(restored.investigations) == 1
+
+    record = restored.investigations[0]
+
+    assert record.product_id == "cubitt-test"
+    assert record.finding_status == "supported"
+    assert record.source_url == (
+        "https://cubittofficial.com/products/power-headphones"
+    )
+
+
+def test_duplicate_investigation_reservation_rejected(
+    repository,
+    shopping_result,
+):
+    snapshot_id = create_assessed_snapshot(
+        repository,
+        shopping_result,
+    )
+
+    assert repository.reserve_investigation(
+        snapshot_id,
+        "owner-1",
+        expected_version=2,
+    )
+
+    assert not repository.reserve_investigation(
+        snapshot_id,
+        "owner-1",
+        expected_version=2,
+    )
+
+    _, status, version = repository.get(
+        snapshot_id,
+        "owner-1",
+    )
+
+    assert status == "investigating"
+    assert version == 3
+
+
+def test_stale_investigation_save_rejected(
+    repository,
+    shopping_result,
+):
+    snapshot_id = create_assessed_snapshot(
+        repository,
+        shopping_result,
+    )
+
+    assert repository.reserve_investigation(
+        snapshot_id,
+        "owner-1",
+        expected_version=2,
+    )
+
+    assert repository.save_investigation(
+        snapshot_id,
+        "owner-1",
+        shopping_result,
+        expected_version=3,
+    )
+
+    assert not repository.save_investigation(
+        snapshot_id,
+        "owner-1",
+        shopping_result,
+        expected_version=3,
+    )
+
+    _, status, version = repository.get(
+        snapshot_id,
+        "owner-1",
+    )
+
+    assert status == "assessed"
+    assert version == 4
+
+
+def test_failed_investigation_preserves_snapshot(
+    repository,
+    shopping_result,
+):
+    snapshot_id = create_assessed_snapshot(
+        repository,
+        shopping_result,
+    )
+
+    assert repository.reserve_investigation(
+        snapshot_id,
+        "owner-1",
+        expected_version=2,
+    )
+
+    assert repository.release_investigation(
+        snapshot_id,
+        "owner-1",
+        expected_version=3,
+    )
+
+    restored, status, version = repository.get(
+        snapshot_id,
+        "owner-1",
+    )
+
+    assert status == "assessed"
+    assert version == 4
+    assert restored.requirements.budget == 200
+    assert restored.products == shopping_result.products
+    assert restored.assessments == shopping_result.assessments
+    assert restored.investigations == []
+
+
+def test_failed_investigation_is_persisted(
+    repository,
+    shopping_result,
+):
+    snapshot_id = create_assessed_snapshot(
+        repository,
+        shopping_result,
+    )
+
+    assert repository.reserve_investigation(
+        snapshot_id,
+        "owner-1",
+        expected_version=2,
+    )
+
+    updated = shopping_result.model_copy(deep=True)
+
+    updated.investigations.append(
+        InvestigationRecord(
+            product_id="laptop-test",
+            claim="Supports 32 GB RAM",
+            outcome="failed",
+            failure_reason="Source returned HTTP 403",
+        )
+    )
+
+    assert repository.save_failed_investigation(
+        snapshot_id,
+        "owner-1",
+        updated,
+        expected_version=3,
+    )
+
+    restored, status, version = repository.get(
+        snapshot_id,
+        "owner-1",
+    )
+
+    assert status == "assessed"
+    assert version == 4
+
+    assert len(restored.investigations) == 1
+
+    record = restored.investigations[0]
+
+    assert record.product_id == "laptop-test"
+    assert record.outcome == "failed"
+    assert record.failure_reason == "Source returned HTTP 403"
+
+    # A failed investigation must not alter existing assessments.
+    assert restored.assessments == shopping_result.assessments

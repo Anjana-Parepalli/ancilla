@@ -1,139 +1,123 @@
 # Ancilla — Implementation Status
 
-**As of:** 2026-11-11  
+**Updated:** 2026-11-11 (pre-push checkpoint)  
 **Project:** PayPal AI Hackathon 2026  
-**Purpose:** Handoff record of implemented functionality, verified behavior, temporary measures, known issues, and next priorities.
+**Development branch (user-reported):** `feature/kernel-investigation`  
+**Purpose:** Implementation handoff, verification evidence, limitations, and immediate next actions.
 
-> **Authority:** `PRODUCT_SPEC.md` defines intended product requirements; `ARCHITECTURE.md` defines target engineering boundaries. This file records implementation status, not new requirements. The latest repository is the source of truth for code. Statements below reflect the files shared and tests reported during the development conversation; they are **not** a fresh end-to-end audit of a newly checked-out repository.
+> **Scope and authority:** `PRODUCT_SPEC.md` defines intended behavior; `ARCHITECTURE.md` defines architectural goals. This file records implementation progress, not new requirements. It reflects inspected individual modules, user-reported passing tests, and live browser-console results. It is **not** an independent audit of the current complete Git checkout. Verify local Git status and test collection before committing.
 
-## 1. Executive summary
+## 1. Product goal and current verdict
 
-Ancilla is a general-purpose, risk-aware AI shopping agent. The intended differentiator is deciding when to **RECOMMEND**, **ASK**, **INVESTIGATE**, or **ABSTAIN** based on decision-relevant uncertainty, utility, and action risk. Channel3 is mandatory for live product discovery; Gemini is the initial LLM; KERNEL is intended for genuine browser investigation; PayPal Sandbox is intended for explicitly authorized controlled-offer checkout.
+Ancilla is a **general-purpose, risk-aware shopping agent** using live Channel3 product discovery. Its deterministic policy chooses **RECOMMEND / ASK / INVESTIGATE / ABSTAIN** while keeping evidence sufficiency, uncertainty, and purchase authorization distinct. Its intended differentiator is targeted, bounded information acquisition that can change a decision, rather than merely generating product descriptions. This is an MVP decision heuristic, **not** a calibrated expected-value-of-information optimizer.
 
-**Current functional slice:** natural-language request → Gemini requirement extraction → live Channel3 discovery → deterministic budget checks → optional Gemini catalog-claim assessment → combined product assessments → progressive browser display. SQLite persists browser-owned live-shopping snapshots and assessment state.
+**Current result:** The live FastAPI investigation route exists and was exercised with real shopping snapshots. It reserves snapshots, invokes an investigation service, records findings or failures, recalculates policy decisions, and saves history in SQLite. Mocked end-to-end API tests demonstrate `INVESTIGATE → RECOMMEND` and snapshot restoration. **A successful positive decision change using real external evidence through the live FastAPI route remains unverified**, because repeated Gemini 503/504 failures interrupted the recent attempts.
 
-**Not yet implemented in the live workflow:** decision policy, genuine KERNEL investigation, independent evidence collection and before/after investigation trace, controlled PayPal Sandbox checkout, Elastic evidence search, AG Studio integration, and public deployment.
+**Live negative-path evidence:** A real snapshot preserved failed investigation records, first remained `INVESTIGATE` for a different candidate, then transitioned to `ABSTAIN` after two `ServerError` failures consumed the investigation budget. Snapshot retrieval after browser refresh returned HTTP 200 with persisted history and decision. This is a correct conservative failure path, **not** successful product-claim verification.
 
-## 2. Implemented components
+## 2. Implemented capabilities
 
-| Component | Observed/reported status | Notes |
+| Area | Current status | Qualification |
 |---|---|---|
-| FastAPI application | Implemented | `backend/app/main.py`; both legacy fixture and live shopping routes remain. |
-| Gemini interpretation | Implemented and live-tested | `GeminiClient.interpret()` produces structured `ShoppingRequirements`. |
-| Channel3 discovery | Implemented and live-tested | Real catalog products/offers; not restricted to keyboards. |
-| Canonical requirements model | Implemented | `backend/app/domain/requirements.py`; legacy parser still coexists in that module. |
-| Product/offer/variant models | Implemented | `backend/app/domain/products.py`; offer prices use `Decimal`. |
-| Budget assessment | Implemented and tested | Offer-level price/currency checks; no silent cross-currency comparison. |
-| Budget-constraint deduplication | Implemented and tested | Conservative regex normalization of common duplicate budget phrases. |
-| Catalog feature/preference assessment | Implemented and tested | Gemini batch assessment; exact product/claim coverage checks. |
-| Catalog field-reference validation | Implemented and tested | Validates allowable field paths and existence, **not semantic entailment**. |
-| Combined candidate assessment | Implemented and tested | Merges catalog claims with deterministic checks; tracks catalog evidence origin. |
-| Progressive browser workflow | Implemented; user-reported working | Discovery results appear before deeper Gemini analysis; compact expandable cards and feasibility ordering. |
-| Browser-owned SQLite snapshots | Implemented and tested | `LiveShoppingRepository` stores requirements, products and assessments. |
-| Assessment reservations | Implemented and tested | Atomic `discovered → assessing → assessed`; version checks reject stale saves. |
-| Failed-assessment release | Implemented; tests reported passing | Releases `assessing → discovered` for retry when handled exceptions occur. |
-| Lavender UI | Implemented; user-reported improved | White/lavender design, vertical brief/results layout, readable typography. |
+| FastAPI / Pydantic / SQLite | Implemented and tested | Legacy fixture routes still coexist with live shopping routes. |
+| Natural-language requirement interpretation | Implemented; previously live-tested | Gemini structured requirements; model availability affects reliability. |
+| Channel3 product discovery | Implemented; previously live-tested | General-purpose live catalog, not a fixed keyboard/headphone fixture. |
+| Catalog assessment and deterministic budget checks | Implemented and tested | Exact claim/product coverage and catalog field-reference checks; field existence does not prove semantic entailment. |
+| Four-action deterministic policy | Implemented and tested | Live assessed snapshots recompute decisions with investigation context and a two-attempt budget. |
+| Tavily discovery | Authenticated live-tested | KERNEL Search API returned `404 search_disabled` for the organization; Tavily is used for source discovery. |
+| KERNEL browser retrieval | Live-tested | Playwright/CDP, page extraction, cleanup, URL checks and restricted egress; some network-security edge cases remain. |
+| Gemini external evidence assessment | Implemented; standalone live success previously demonstrated | Exact requested claim, model-judged product identity and verbatim excerpt grounding. |
+| Bounded multi-source investigation | Implemented; tests reported passing | Up to five search results and three attempted page retrievals; prefers matching, claim-relevant evidence; preserves best inconclusive match. |
+| Evidence merging | Implemented and tested | Targeted mandatory claim only; conflicts stay unresolved, unrelated claims preserved, unexpected claim rejected. |
+| Source provenance | Implemented and tested, limited | Exact HTTPS hostname match against a Channel3 offer URL classifies `RETAILER`; unknown publishers remain `NONE`. Cubitt-specific allowlist removed. |
+| Persistent investigation history | Implemented and tested | Records product, claim, source, finding, before/after decisions, outcome, failure reason/category. |
+| SQLite investigation reservations | Implemented and tested | Optimistic versions; assessed → investigating → assessed. Network work occurs outside SQLite transactions. |
+| Live investigation FastAPI endpoint | Implemented; mocked API tests and live failure-path tested | Server policy selects target; browser does not supply arbitrary claim/product/finding. |
+| Provider failure classification | Implemented and tested | Transient 503/504, rate limit, authentication, validation and unexpected failures. |
+| Gemini evidence retry | Implemented and tested | At most two model requests for evidence assessment; retries 503/504 only, two-second delay; SDK attempts set to one. |
+| Async boundary | Implemented and tested | Synchronous Gemini evidence call runs in Starlette worker thread; cancellation does not necessarily stop underlying call. |
+| Frontend | Existing progressive product cards and decision panel | Browser refresh still resets visible UI; backend snapshot survives. Investigation history presentation not integrated. |
+| PayPal Sandbox checkout | Not implemented | No purchase authorization or transaction trust gate yet. |
+| Elastic, AG Studio / AG Grid, deployment | Not completed/verified | Treat as future work; don't claim sponsor integration from plans alone. |
 
-## 3. Important code locations
+## 3. Key files and boundaries
 
-- `backend/app/main.py`: FastAPI routes, cookie ownership, middleware, legacy fixture initialization, live shopping endpoints.
-- `backend/app/services/shopping.py`: `ShoppingService.discover()`, `assess()`, and compatibility `search()`.
-- `backend/app/services/assessment.py`: deterministic candidate/budget assessment.
-- `backend/app/services/catalog_assessment.py`: catalog field-path resolution and merge logic.
-- `backend/app/domain/requirements.py`: `ShoppingRequirements` and temporary legacy parsing code.
-- `backend/app/domain/products.py`: `Product`, `Offer`, `Price`, `Variants`.
-- `backend/app/domain/assessment.py`: claim status, feasibility, evidence origin, candidate assessment.
-- `backend/app/domain/catalog_assessment.py`: Gemini catalog assessment response contracts.
-- `backend/app/providers/gemini.py`: structured interpretation and catalog assessment.
-- `backend/app/providers/channel3.py`: live product search.
-- `backend/app/persistence.py`: `SessionRepository` (legacy) and `LiveShoppingRepository` (live).
-- `frontend/index.html`, `frontend/app.js`, `frontend/styles.css`: browser shopping experience.
-- `backend/tests/`: deterministic tests; root-level manual scripts should be reviewed/migrated.
+- `backend/app/main.py`: live `/api/shopping/discover`, `/{snapshot_id}/assess`, `/{snapshot_id}/investigate`, `GET /{snapshot_id}`; cookie ownership, reservation and error handling. Duplicate investigation route was found and removed.
+- `backend/app/services/shopping.py`: `ShoppingResult`, `InvestigationRecord`, `build_investigation_context()`, `apply_investigation_result()` and shopping service.
+- `backend/app/domain/policy.py`: `decide_live()`, `LivePolicyContext`, eligibility, attempted claim budget and deterministic preference comparison.
+- `backend/app/services/catalog_assessment.py`: catalog claim merging and `merge_external_evidence()`; conservative conflicts and claim validation.
+- `backend/app/services/investigation.py`: source classification, failure classification, bounded multi-source investigation and Gemini handoff.
+- `backend/app/providers/tavily.py`: source discovery; `providers/kernel.py`: browser retrieval and safety boundary; `providers/gemini.py`: structured interpretation, catalog and evidence assessment, bounded evidence retry.
+- `backend/app/domain/products.py`: products, brands, offers, prices, categories and variants. `Offer.url` supplies catalog-linked retailer-host provenance, **not** independent verification.
+- `backend/app/persistence.py`: SQLite snapshot JSON and optimistic reservation/save/release operations.
+- `backend/tests/`: deterministic policy, catalog merge, investigation, provider, persistence and API tests. Include these in version control.
 
-## 4. Current live API flow
+## 4. Live verification chronology
 
-1. `POST /api/shopping/discover`: Gemini extracts requirements; Channel3 searches; deterministic assessments are computed; a browser-owned snapshot is saved with status `discovered`.
-2. Browser renders the initial products and assessments.
-3. `POST /api/shopping/{snapshot_id}/assess`: retrieves snapshot; reserves it atomically (`assessing`); calls Gemini **outside** a SQLite write transaction; merges catalog claims; saves result (`assessed`).
-4. `GET /api/shopping/{snapshot_id}`: retrieves persisted snapshot for the same browser owner.
-5. On handled assessment failure, release reservation and preserve discovered products for retry.
+1. KERNEL successfully retrieved `https://cubittofficial.com/products/power-headphones`, with product-relevant main content. A separate standalone live Tavily → KERNEL → Gemini run returned `product_match=match`, `status=supported` for ANC, quoting the manufacturer page. This was manufacturer-reported evidence, not independent testing.
+2. Mocked API tests exercised a saved shopping snapshot, policy-selected investigation, evidence merge, `INVESTIGATE → RECOMMEND`, and a separate GET that returned the persisted result.
+3. Negative API tests verified that an unclassified publisher cannot change a mandatory claim and that a simulated provider failure preserves assessments, records failure, and prevents repeating the same product/claim. One test fixture bug incorrectly set the catalog offer URL equal to the investigated URL; this was corrected by fixing the offer URL independently.
+4. A real FastAPI shopping snapshot returned HTTP 200 after an investigation, but the record showed `outcome=failed`, `failure_reason=ServerError`; after a browser refresh, GET returned status `assessed`, one persisted investigation, and policy action `investigate` for another product.
+5. Another live snapshot accumulated two failed attempts (`ServerError`), and policy moved to `abstain`. The earlier observed provider error included 504 `DEADLINE_EXCEEDED`; subsequent failures were repeated Gemini 503 `UNAVAILABLE`.
+6. Client timeout increased from 20 s to 60 s. Evidence assessment gained one bounded retry on 503/504 and was moved to a worker thread. Tests passed, but a later real attempt still returned `failed`, `failure_category=transient_provider_failure`; another attempt ended in `abstain`. **No accepted external finding changed a live FastAPI shopping decision in these latest runs.**
 
-The older `POST /api/shopping/search` still runs the combined flow; old fixture-session endpoints remain. Do not mistake these for a unified final production architecture.
+## 5. Known issues and limitations
 
-## 5. Performance and provider reliability
+### P0 — Address before claiming a complete live investigation or deploying publicly
 
-- A previously reported successful lightweight request took **1.45 s Gemini interpretation + 1.83 s Channel3 = 3.28 s total**.
-- A later full catalog-assessment run took **8.04 s interpretation + 2.25 s discovery + 12.23 s assessment = 22.52 s**. These are single observations, not latency guarantees.
-- Gemini 3.8 Flash produced severe latency (~300 s), 504 deadline errors, and client timeouts during diagnosis.
-- Gemini 2.5 Flash returned a 404 stating it was unavailable to new users for that account.
-- Gemini 3.5 Flash-Lite succeeded and became the working configured model; later Gemini catalog analysis intermittently returned **503 UNAVAILABLE / high demand**, followed by a successful retry.
-- `GeminiClient` was configured with a **20,000 ms HTTP timeout and one attempt**. Keep model selection configurable with `MODEL_NAME`; avoid unbounded retries and unnecessary live calls.
-- The progressive UI improves time-to-first-products but does not inherently reduce total model processing time.
+1. **Gemini availability:** repeated 503 `UNAVAILABLE` (and earlier 504) prevented successful recent live evidence assessment. Retrying once and increasing timeout did not eliminate this. Measure stage, latency, model and input size; test alternative configured evidence model only with controlled evaluation. Do not claim external outage is fixed.
+2. **Incomplete live positive verification:** need one real FastAPI investigation with accepted, relevant evidence and persisted reassessment; mocked positive test alone is insufficient.
+3. **Failure accounting:** transient provider errors currently consume the same two-investigation budget as completed evidence research. A bounded provider retry exists, but there is no separate durable per-provider-call budget or retry ledger. Never exclude failures from the budget without another hard cap.
+4. **Crash/cancellation recovery:** a process crash can strand a snapshot in `investigating`; worker-thread Gemini calls may continue after cancellation. Implement safe lease/expiry/reconciliation before production use.
+5. **Error handling:** broad endpoint exception handling can misclassify programming errors as provider failures. HTTP 200 can mean a *failed attempt was saved*, not that evidence assessment succeeded; frontend must inspect outcome.
+6. **Source provenance:** exact catalog-offer host identifies a catalog-linked retailer, not an independent source or verified manufacturer. Official manufacturer pages not in offer hosts remain unclassified. Never equate retailer hostname matching with proof of truth.
+7. **Evidence/product identity:** Gemini's `MATCH` and excerpt-substring checks are not independent semantic verification. Similar models/variants, misleading page carousels and conflicting sources remain risks. Continue category-diverse false-positive tests.
+8. **Network safety:** KERNEL allowlist applies to Kernel-managed egress, with documented caveats for bypass paths; negative egress tests and redirect/DNS-rebinding review remain. Do not expose arbitrary browsing without review.
 
-## 6. Temporary measures and technical debt
+### P1 — Important but deferrable for this checkpoint
 
-| Area | Current approach / issue | Follow-up | Priority |
-|---|---|---|---|
-| Legacy keyboard runtime | Fixture catalog, keyboard parser, old orchestrator/models/policy/routes remain. | Audit imports/tests; retire after live replacements are verified. | P1 |
-| Gemini selection | `gemini-3.5-flash-lite` currently works; 3.8 Flash had serious latency. | Preserve configuration; monitor reliability. | P0 reliability |
-| Gemini retry/error behavior | Short timeout and one attempt; occasional 503 capacity errors. | Explicit temporary-failure handling, bounded backoff, no retry storms. | P0 |
-| Budget numeric type | Requirements budget still `float`; offer price `Decimal`. | Move authoritative monetary values to `Decimal`/minor units; validate serialization. | P0 before checkout |
-| Duplicate budget constraints | Regex removes common standalone duplicates. | Avoid brittle phrase handling; consider typed constraints when warranted. | P1 |
-| Channel3 price filter | `max_price=None` to avoid unsafe currency assumptions. | Verify actual filter currency semantics; preserve cross-currency uncertainty. | P1 |
-| Catalog evidence | Gemini interprets Channel3 descriptions/features/attributes. | Do not call catalog support independent verification. | P0 |
-| Evidence validation | Field references are checked for existence, not whether text truly entails the claim. | Preserve actual excerpts, provenance, timestamps; validate semantics conservatively. | P0 |
-| Evidence model | `EvidenceOrigin` is a coarse enum; source URLs are limited. | Add claim/product/variant/offer-scoped evidence records for KERNEL. | P0 |
-| Feasibility | `satisfied` means no unresolved/violated hard constraints under current checks. | Do not equate with recommendation, independent confidence or purchase readiness. | P0 |
-| Product identity | Product IDs used for assessment mapping. | Handle duplicates, variants and retailer-offer scope explicitly. | P0 before checkout |
-| Product ordering | UI sorts satisfied → unresolved → violated. | Add relevance/preferences/evidence-aware ranking without fake confidence scores. | P1 |
-| Assessment reservations | Atomic reservation/versioning; handled failures release. | Add lease expiry/crash recovery; verify release failure handling. | P0 reliability |
-| SQLite repositories | Separate legacy and live repositories/tables. | Consolidate only when legacy runtime is retired. | P1 |
-| API duplication | Combined `/api/shopping/search` and staged endpoints coexist. | Choose one documented production path; retain compatibility only as needed. | P1 |
-| Error exposure | Some older routes include raw exception text. | Sanitize public responses; log internal details server-side. | P0 security |
-| Public API protection | Browser cookie ownership and origin checks exist, but not complete abuse protection. | Add rate limiting, auth/session controls and deployment protections before public access. | P0 security |
-| Frontend session recovery | Snapshot retrieval endpoint exists, but automatic refresh restoration is not implemented. | Restore active snapshot when useful. | P1 |
-| Product images/CSP | External HTTPS image allowance was proposed; image mapping and loading need verification. | Confirm actual Channel3 image fields, image errors and safe host policy. | P1 |
-| UI evidence | Collapsible assessment details show explanations, not complete source excerpts. | Add inspectable provenance and investigation timeline. | P0 differentiator |
-| Root-level scripts | Manual `test_gemini.py`, `test_channel3.py`, `test_channel3_client.py`, `test_shopping.py` were present. | Convert valuable probes to opt-in integration tests; remove duplicates. | P1 |
-| Temporary diagnostic | `diagnose_gemini.py` was created during debugging. | Remove if still present. | P2 |
+9. **Incomplete claim provenance:** a claim stores one `evidence_origin`, while aggregate conclusions may combine catalog and external evidence; `InvestigationRecord` helps but is not a full per-claim evidence ledger.
+10. **Single decisive source:** investigation stops at the first matching source with decisive claim evidence, not multi-source corroboration. Attempted URLs are retained, but per-source rejection reasons are not a complete structured history.
+11. **Policy sophistication:** bounded first-eligible mandatory-claim heuristic, not calibrated confidence, measured utility, or full value-of-information optimization. Conservative ties/conflicts can yield `ABSTAIN`.
+12. **Frontend persistence:** backend snapshots restore after refresh, but frontend doesn't automatically remember/reload snapshot ID and UI state. Investigation trace, failure category and before/after decisions need user-facing display.
+13. **Product-category evaluation:** real investigation examples emphasize headphones; synthetic tests include laptops. Expand coverage across categories and variants.
+14. **Checkout and sponsor deliverables:** explicit PayPal Sandbox authorization/trust gate, Elastic and AG Studio/AG Grid remain to be implemented/verified. No real-world checkout is authorized by a recommendation.
+15. **Legacy fixture overlap:** old fixture endpoints and shopping paths coexist; avoid confusing them with live Channel3 flows or counting them as live integration evidence.
 
-**Potential correctness checks for the next audit:** The budget evaluator treats an affordable listed offer as budget-supported without fully validating availability; exact price/variant/offer selection must be revalidated before checkout. Catalog field-reference validation is structural only. Confirm that failed assessment release occurs in the actual latest `main.py` and that `assessing` snapshots can recover after process crashes.
+## 6. Tests and verification status
 
-## 7. What is NOT yet implemented
+**User-reported:** Focused and full backend tests passed after each recent change, including source-provenance negative tests, provider failure persistence, error classification, bounded Gemini retries and worker-thread execution. Earlier suite output showed 184 passed / 1 failed before an intentionally changed `claim_unresolved` assertion was updated; later tests passed. **Current exact count was not captured**, and this document does not independently rerun the latest checkout.
 
-- Live decision policy selecting `RECOMMEND`, `ASK`, `INVESTIGATE`, `ABSTAIN`.
-- Decision-aware prioritization of uncertainty and explicit stopping logic.
-- Real KERNEL browser investigation, independent sources, evidence timestamps and provenance groups.
-- Before/after investigation assessments and user-visible investigation timeline.
-- Controlled demo-merchant offer mapping and PayPal Sandbox order creation, approval, verification and idempotent capture.
-- Meaningful Elastic evidence indexing/retrieval and AG Studio/AG Grid explainability views.
-- Render deployment and public endpoint hardening.
-- A comprehensive behavioral evaluation of unseen requests, conflicting claims, duplicate listings, provider outages and changing prices.
+Relevant tests (names/locations from the development conversation):
 
-## 8. Next implementation order
+- `test_live_policy.py`, `test_investigation_candidates.py`: policy, eligible claims, attempt budgets.
+- `test_live_shopping_persistence.py`: owner/version checks, reservation, investigation save/reload and failures.
+- `test_catalog_assessment_merge.py`: claim status transitions, conflict handling, unexpected claim validation.
+- `test_investigation_reassessment.py`: deterministic evidence-to-decision transitions.
+- `test_investigation.py`: Tavily/KERNEL/Gemini orchestration, source fallback, bounded retrieval, provenance and failure classification.
+- `test_external_evidence.py`: Gemini evidence grounding and bounded retry behavior.
+- `test_api.py`: live mocked API positive/negative provenance, persistence, failure and duplicate-attempt behavior; legacy fixture API tests.
+- `test_kernel_provider.py`, `test_tavily_provider.py`: provider behavior and safety contracts.
 
-1. **P0 — Decision policy:** Build a small, transparent, deterministic heuristic choosing among `RECOMMEND`, `ASK`, `INVESTIGATE`, `ABSTAIN`; keep utility, epistemic uncertainty and action risk separate. No fabricated calibrated probabilities.
-2. **P0 — KERNEL investigation:** Investigate genuinely decision-relevant unknowns; store attributable external evidence and show before/after decisions. Do not script success.
-3. **P0 — PayPal Sandbox checkout:** Controlled merchant offer only, immutable exact purchase manifest, explicit approval, price/variant/merchant verification, idempotent capture. No arbitrary Channel3 retailer purchase through Ancilla's merchant account.
-4. **P0 — Reliability/security:** Close consequential evidence/identity/authorization gaps, add reservation crash recovery, sanitize errors and protect credit-consuming endpoints before deployment.
-5. **P1 — Sponsor polish/deployment:** Meaningful Elastic and AG Studio integration, Render deployment, UX refinements, reproducible judge demo.
-6. **P1/P2 — Cleanup and research polish:** Retire obsolete fixture runtime safely, consolidate redundant paths, optional broader evaluation only after functional MVP.
+Before commit:
 
-The hackathon MVP takes priority over speculative refactors, new frameworks, sophisticated probability models, or publication-grade research.
+```bash
+python -m pytest backend/tests -q
+ruff check backend
+git diff --check
+git status --short
+```
 
-## 9. Testing and verification policy
+If frontend code changed, also run `node --check frontend/app.js`. No live provider calls are needed for these checks.
 
-- Most tests should use mocked Gemini, Channel3, KERNEL and PayPal responses and consume **no API credits**.
-- Live smoke tests should be explicit, low-volume, and rate-limit aware.
-- Test requirements extraction, currency mismatch, multiple offers, missing attributes, invalid evidence references, duplicate product IDs, ownership, reservation/version behavior, failed assessments, decision rules, investigation bounds and payment approval/idempotency.
-- Run `python -m pytest -q`, `python -m ruff check backend`, and `node --check frontend/app.js` after relevant changes.
-- Browser-test discovery-before-assessment, error preservation, loading states, image behavior and readable comparison cards.
-- Passing tests reported in the previous chat do not substitute for a fresh run on the current checkout.
+## 7. Git checkpoint and recommended next work
 
-## 10. Git and handoff guidance
+**Branch:** `feature/kernel-investigation` (user-reported; verify with `git branch --show-current`). The previous `feature/uncertainty-aware-agent` branch was reportedly merged and deleted. The current KERNEL branch has **not** been independently confirmed pushed or merged.
 
-At the last confirmed Git-history inspection, `main` already contained the earlier `feature/live-channel3-agent` work; `feature/llm-shopping-workflow` was ahead of `main` with newer changes. The user planned to merge the verified workflow, retire the branch and create `feature/uncertainty-aware-agent`. **Verify the actual current branches and merge state; do not assume these operations have already happened.**
+**Recommended checkpoint commit:** `feat: integrate uncertainty-aware external investigation`.
 
-Track source, tests, `PRODUCT_SPEC.md`, `ARCHITECTURE.md`, this status file, dependency manifests and `.env.example`. Do not track `.env`, API keys, `.venv`, SQLite runtime databases, caches or temporary scripts. Review staged changes for secrets.
+Stage source code, documentation and **all legitimate tracked/untracked backend test `.py` files**. Do not stage `.env`, API keys, `.venv`, SQLite databases, `__pycache__`, `.pytest_cache`, `.ruff_cache`, browser recordings or temporary probe output. Review `git diff --cached --stat` and `git diff --cached` before committing. A passing test suite does not imply a file is tracked.
 
-For a new ChatGPT conversation: attach the latest repository ZIP, `PRODUCT_SPEC.md`, `ARCHITECTURE.md` and this file. Treat the specifications as intended requirements, this file as historical status, and the current source/tests as evidence of implementation. Inspect actual dependencies before modifying or deleting code. Continue manually in small, tested milestones; prioritize the decision policy, real KERNEL investigation and PayPal Sandbox checkout.
+**Next priorities:** (1) make a clean checkpoint commit and push; (2) investigate recurring Gemini 503s with bounded diagnostics and verify a positive live API evidence transition; (3) frontend snapshot restoration and investigation timeline; (4) PayPal Sandbox controlled-offer authorization and checkout; (5) sponsor integrations, deployment, and category-diverse evaluation. Merge readiness should be judged separately from checkpoint readiness.
+
+**Handoff:** For a new session, provide the latest repository ZIP plus `PRODUCT_SPEC.md`, `ARCHITECTURE.md`, and this file. Inspect current code before proposing edits, preserve working tests, and distinguish mocked integration proof from live-provider verification.
