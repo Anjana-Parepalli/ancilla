@@ -14,7 +14,10 @@ from google.genai.errors import ServerError
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .checkout_persistence import CheckoutRepository
 from .domain.assessment import DecisionAction, EvidenceOrigin
+from .domain.checkout import PurchaseManifest
+from .domain.controlled_offers import load_controlled_offers
 from .domain.models import RequestInput, ShoppingSession, TimelineEvent
 from .domain.policy import decide_live
 from .orchestrator import Orchestrator
@@ -49,6 +52,10 @@ class LiveShoppingResponse(BaseModel):
     snapshot_id: str
     status: str
     result: ShoppingResult
+
+class CheckoutManifestInput(BaseModel):
+    snapshot_id: UUID
+    offer_id: str = Field(min_length=1)
 
 def select_investigation_target(
     shopping: ShoppingResult,
@@ -125,6 +132,7 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
     )
 
     live_repository = LiveShoppingRepository(repository.path)
+    checkout_repository = CheckoutRepository(repository.path)
 
     limit = (
         max_steps if max_steps is not None else int(os.environ.get("MAX_INVESTIGATION_STEPS", "3"))
@@ -139,6 +147,7 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
     async def lifespan(app: FastAPI):
         repository.initialize()
         live_repository.initialize()
+        checkout_repository.initialize()
         yield
 
     app = FastAPI(title="Ancilla · fixture research demo", version="0.1.0", lifespan=lifespan)
@@ -585,6 +594,40 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
             status="assessed",
             result=updated,
         )
+
+    @app.post(
+        "/api/checkout/manifests",
+        response_model=PurchaseManifest,
+        status_code=201,
+    )
+    def create_checkout_manifest(
+        payload: CheckoutManifestInput,
+        request: Request,
+    ):
+        owner = owner_hash(request)
+
+        offers_path = Path(
+            os.environ.get(
+                "ANCILLA_CONTROLLED_OFFERS_PATH",
+                str(ROOT / "controlled_offers.json"),
+            )
+        )
+
+        try:
+            offers = load_controlled_offers(offers_path)
+
+            return checkout_repository.issue(
+                snapshot_id=str(payload.snapshot_id),
+                owner_hash=owner,
+                offer_id=payload.offer_id,
+                offers=offers,
+            )
+
+        except ValueError as error:
+            raise HTTPException(
+                status_code=409,
+                detail=str(error),
+            ) from error
 
     @app.get(
         "/api/shopping/{snapshot_id}",
