@@ -3,8 +3,12 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from backend.app.domain.assessment import CandidateAssessment
+from backend.app.domain.assessment import CandidateAssessment, ShoppingDecision
 from backend.app.domain.catalog_assessment import CatalogAssessmentBatch
+from backend.app.domain.policy import (
+    LivePolicyContext,
+    decide_live,
+)
 from backend.app.domain.products import Product
 from backend.app.domain.requirements import ShoppingRequirements
 from backend.app.services.assessment import assess_candidate
@@ -37,6 +41,7 @@ class ShoppingResult(BaseModel):
     requirements: ShoppingRequirements
     products: list[Product] = Field(default_factory=list)
     assessments: list[CandidateAssessment] = Field(default_factory=list)
+    decision: ShoppingDecision | None = None
 
 
 class ShoppingService:
@@ -102,14 +107,34 @@ class ShoppingService:
         products = discovered.products
 
         if not products:
-            return discovered.model_copy(deep=True)
+            result = discovered.model_copy(deep=True)
+
+            result.decision = decide_live(
+                requirements=result.requirements,
+                assessments=result.assessments,
+                context=LivePolicyContext(
+                    max_investigations=0,
+                ),
+            )
+
+            return result
 
         needs_catalog_assessment = bool(
             requirements.hard_constraints or requirements.preferences
         )
 
         if not needs_catalog_assessment:
-            return discovered.model_copy(deep=True)
+            result = discovered.model_copy(deep=True)
+
+            result.decision = decide_live(
+                requirements=result.requirements,
+                assessments=result.assessments,
+                context=LivePolicyContext(
+                    max_investigations=0,
+                ),
+            )
+
+            return result
 
         if len(discovered.assessments) != len(products):
             raise ValueError(
@@ -166,10 +191,19 @@ class ShoppingService:
             f"{perf_counter() - start:.2f}s"
         )
 
+        decision = decide_live(
+            requirements=requirements,
+            assessments=assessments,
+            context=LivePolicyContext(
+                max_investigations=0,
+            ),
+        )
+
         return ShoppingResult(
             requirements=requirements,
             products=products,
             assessments=assessments,
+            decision=decision,
         )
 
     def search(

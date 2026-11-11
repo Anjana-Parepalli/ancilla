@@ -52,3 +52,45 @@ class CandidateAssessment(BaseModel):
     )
 
     explanation: str
+
+class DecisionAction(StrEnum):
+    RECOMMEND = "recommend"
+    ASK = "ask"
+    INVESTIGATE = "investigate"
+    ABSTAIN = "abstain"
+
+class ShoppingDecision(BaseModel):
+    """An explainable decision produced by Ancilla's policy."""
+
+    action: DecisionAction
+    reason: str
+
+    candidate_id: str | None = None
+
+    relevant_unknowns: list[str] = Field(
+        default_factory=list
+    )
+
+    question: str | None = None
+    investigation_target: str | None = None
+
+def screen_candidates(
+    assessments: list[CandidateAssessment],
+) -> tuple[list[CandidateAssessment], list[CandidateAssessment]]:
+    """
+    Separate candidates with confirmed hard-constraint
+    violations from candidates still worth considering.
+
+    Unresolved candidates are retained.
+    """
+
+    viable = []
+    excluded = []
+
+    for assessment in assessments:
+        if assessment.feasibility == Feasibility.VIOLATED:
+            excluded.append(assessment)
+        else:
+            viable.append(assessment)
+
+    return viable, excluded

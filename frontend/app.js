@@ -334,6 +334,83 @@ function renderProducts(products, assessments = []) {
   $("empty-state").hidden = true;
 }
 
+function renderDecision(decision, products = []) {
+  const panel = $("decision-panel");
+  panel.replaceChildren();
+
+  if (!decision) {
+    panel.hidden = true;
+    return;
+  }
+
+  const labels = {
+    recommend: "Ancilla recommends a product",
+    ask: "Ancilla needs clarification",
+    investigate: "Further investigation recommended",
+    abstain: "Ancilla cannot recommend yet",
+  };
+
+  const action = String(decision.action || "").toLowerCase();
+
+  if (!Object.hasOwn(labels, action)) {
+    panel.hidden = true;
+    return;
+  }
+
+  panel.className = `decision-panel decision-${action}`;
+
+  panel.append(
+    element("h3", "", labels[action]),
+    element("p", "decision-reason", decision.reason)
+  );
+
+  if (decision.candidate_id) {
+    const product = products.find(
+      (item) => item.id === decision.candidate_id
+    );
+
+    panel.append(
+      element(
+        "p",
+        "decision-product",
+        product
+          ? `Product: ${product.title}`
+          : `Product ID: ${decision.candidate_id}`
+      )
+    );
+  }
+
+  if (action === "ask" && decision.question) {
+    panel.append(
+      element("p", "decision-detail", decision.question)
+    );
+  }
+
+  if (action === "investigate" && decision.investigation_target) {
+    panel.append(
+      element(
+        "p",
+        "decision-detail",
+        `Investigation target: ${decision.investigation_target}`
+      )
+    );
+  }
+
+  if (action === "recommend") {
+    panel.append(
+      element(
+        "p",
+        "decision-disclaimer",
+        "Recommendation based on available evidence. " +
+        "Independent verification and checkout authorization " +
+        "are separate steps."
+      )
+    );
+  }
+
+  panel.hidden = false;
+}
+
 async function shoppingRequest(url, options = {}) {
   let response;
 
@@ -383,6 +460,7 @@ $("request-form").addEventListener("submit", async (event) => {
   $("error-message").hidden = true;
   $("requirements").hidden = true;
   $("results").hidden = true;
+  renderDecision(null);
   $("candidate-count").textContent = "";
 
   setBusy(true);
@@ -420,6 +498,11 @@ $("request-form").addEventListener("submit", async (event) => {
         requirements.preferences.length === 0
       )
     ) {
+      renderDecision(
+        discovered.result.decision,
+        discovered.result.products
+      );
+
       return;
     }
 
@@ -443,6 +526,11 @@ $("request-form").addEventListener("submit", async (event) => {
       renderProducts(
         assessed.result.products,
         assessed.result.assessments
+      );
+
+      renderDecision(
+        assessed.result.decision,
+        assessed.result.products
       );
     } catch (error) {
       showError(
