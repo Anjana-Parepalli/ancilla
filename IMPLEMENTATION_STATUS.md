@@ -1,11 +1,48 @@
 # Ancilla — Implementation Status
 
-**Updated:** 2026-11-12 (frontend, investigation, and discovery checkpoint)  
+**Updated:** 2026-11-12 (verified Sandbox capture and receipt persistence checkpoint)  
 **Project:** PayPal AI Hackathon 2026  
-**Development branch (user-reported):** `feature/paypal-checkout` (committed and pushed to GitHub)  
-**Purpose:** Implementation handoff, verification evidence, limitations, and immediate next actions.
+**Branch:** Confirm current local branch and PR target before merging.  
+**Purpose:** Implementation handoff, observed verification, remaining risks, and submission priorities.
 
-> **Scope and authority:** `PRODUCT_SPEC.md` defines intended behavior; `ARCHITECTURE.md` defines architectural goals. This file records implementation progress, not new requirements. It reflects the earlier repository ZIP, subsequently shared module excerpts, user-reported passing tests, and live browser/terminal results. The ZIP predates the checkout changes; checkout code was developed locally and has **not** been independently re-inspected as a complete current repository. Verify local Git status and test collection before committing.
+> **Evidence boundary:** This update combines the earlier uploaded repository status with subsequent user-reported local code changes, passing tests, browser results, and PayPal Sandbox responses. The attached ZIP predates these later edits. Current local source has not been re-uploaded or independently re-inspected as a whole. The latest checkpoint below **supersedes earlier dated claims** about checkout being incomplete, user-directed investigation being absent, or live capture being unverified; those older sections remain as historical development notes.
+
+## 0. Latest verified checkpoint — November 12, 2026
+
+### Working functionality and reported verification
+
+- **Checkout success:** A controlled PayPal Sandbox order for Channel3-discovered **Xbox 360 Console with Wireless Controller** (`nQ8M4hv`) was created against the explicitly configured `ancilla-xbox360-sandbox` offer. The **$1.00 USD** amount was a simulated Sandbox charge, **not** the Channel3 retailer's price or a retailer purchase. Buyer approval was verified via a read-only Orders API retrieval and `validate_approved_order()`. After explicit authorization, the application displayed **Sandbox payment captured** and PayPal capture ID `2HC783031K669113D`. This is user-reported live capture verification through the backend; no independent PayPal dashboard audit is claimed.
+- **Persistent capture receipt:** User confirmed the captured receipt remains visible after refreshing Ancilla and restarting the application. A read-only owner- and snapshot-scoped receipt lookup was added to recover persisted capture status from SQLite. It must not be confused with `sessionStorage` as payment proof.
+- **Checkout recovery:** A read-only `/api/checkout/manifests/{manifest_id}/approval` endpoint successfully returned HTTP 200 `approved` and the persisted manifest for a prior order. The initial recovery method had incorrect SQL column names (`manifest_json`/`manifest_id`); corrected to actual `payload`/`id`. A manual recovery screen was exercised. General automatic recovery of *approved but uncaptured* transactions after browser state loss remains incomplete.
+- **Checkout redirect:** PayPal originally returned to `localhost:8000` while Ancilla ran at `127.0.0.1:8000`, losing origin-scoped browser state. Return and cancellation URLs were changed to `127.0.0.1` for local development. Deployment requires matching HTTPS origin configuration.
+- **Expired manifest correctly rejected:** An earlier approved order failed explicit authorization with HTTP 409 `Purchase manifest has expired`; no capture was attempted. Do not bypass expiration. A subsequent fresh transaction was captured successfully.
+- **Controlled offer lookup:** `GET /api/shopping/{snapshot_id}/checkout-offer` returned `available:true` for the exact Xbox 360 product ID/title after adding its explicit Sandbox offer. Eligibility requires a `RECOMMEND` decision, exact ID and title, and `sandbox_only:true`. Arbitrary Channel3 listings remain ineligible.
+- **Decision policy:** Added conservative comparison so a supported preferred product can be recommended despite unresolved competitors only when those competitors are demonstrably dominated on comparable, decisive preference evidence. Missing or incomparable preference evidence remains decision-relevant. User reported passing tests.
+- **Product identity:** Gemini interpretation and catalog prompts were strengthened to treat the requested primary product category as mandatory and distinguish accessories/replicas from the product itself. Catalog feasibility no longer treats an empty list of assessed mandatory statuses as satisfied. Xbox accessory false positives improved in a subsequent live check, but cross-category generalization remains unproven.
+- **Investigation:** Temporary Gemini 503/504 and 429 errors can be handled per source so remaining sources can be attempted. User-directed sequential product investigation was added: API accepts product ID and exact unresolved claim, while the UI chooses the product and automatically selects a claim. The clicked button displays progress and investigated product buttons disappear after history refresh. User reports tests passing; repeated live investigations have **not** reliably resolved external evidence into accepted claims.
+- **Frontend:** Auto-expanding request textarea, prominent decision summary, recommended-product highlighting, distinct `01 Your brief`, `02 Discovered products`, `03 Checkout` sections, and larger collapsible Evidence & Verification History. The separate checkout card and receipt persistence were confirmed by the user.
+- **Test isolation:** Three API tests failed because real Tavily provider construction required `TAVILY_API_KEY` before mocked investigation calls; test provider constructors were monkeypatched. User subsequently reported `pytest -q` passing. This fixes test isolation, **not** the need for credentials during live provider use. Exact current test count and latest Ruff status should be verified locally.
+
+### Remaining limitations (do not overclaim)
+
+1. **External investigation quality:** No consistently demonstrated live positive Tavily → KERNEL → Gemini → provenance → evidence-merge transition. Product identity mismatches, source-host provenance restrictions, provider failures, and two-attempt limits remain. Mocked positive tests are not live evidence.
+2. **Checkout scope:** Sandbox-only controlled offers, not arbitrary Channel3 retailer checkout. `merchant_id` is configuration metadata, not proof of real merchant authorization. Do not call the $1.00 transaction a retail purchase.
+3. **Checkout recovery and state:** Successful capture receipt restoration works for an owned shopping snapshot. Automatic resumption of approved-but-uncaptured orders after storage loss is incomplete; uncertain capture results require reconciliation, never blind retries. The checkout approval status endpoint was extended to return manifest terms only after verification.
+4. **Operational security:** Local browser ownership and origin restrictions are not a production authentication/CSRF deployment review. Validate HTTPS redirect configuration and secret handling before public hosting.
+5. **Model reliability:** Flash-Lite can produce inconsistent assessments; prompt examples alone do not establish semantic correctness. Retain deterministic validation, report limitations, and avoid claiming calibrated uncertainty or guaranteed evidence resolution.
+6. **Sponsor integrations:** Channel3, Gemini, Tavily, KERNEL, and PayPal Sandbox are implemented in reported workflows. AG Grid/AG Studio, Elastic, and production deployment remain unverified/not completed.
+
+### Immediate submission plan
+
+1. Run `ruff check backend`, `pytest -q`, and `node --check frontend/app.js`; confirm receipt survives refresh and new shopping requests do not inherit old receipts. No additional payment needed.
+2. Commit/push the current working checkout milestone; inspect Git diff for secrets, databases, and accidental artifacts. Merge the existing PR into `main` only after checks and diff review; create a separate short-lived polish branch.
+3. Update README and `.env.example` with real provider setup, test instructions, architecture, four decisions, controlled Sandbox limitations, and demonstrated checkout. Do not commit actual API keys.
+4. Record a short demo with live Channel3 discovery, feasibility, recommendation, optional investigation history, and persisted **verified Sandbox receipt**. Avoid creating additional Sandbox orders just for recording if a receipt is sufficient.
+5. Submit well before **2026-11-13 01:30 IST**; verify submission acceptance, then prioritize exam preparation and sleep. Defer AG Grid, Elastic, concurrent investigation, and large refactors.
+
+---
+
+## Historical checkpoints (preserved for traceability)
 
 ## 1. Product goal and current verdict
 
