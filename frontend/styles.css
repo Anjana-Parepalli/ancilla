@@ -314,6 +314,14 @@ a {
    SHOPPING BRIEF FORM
    ========================================== */
 
+#request-text {
+  min-height: 3.5rem;
+  max-height: 18rem;
+  overflow-y: auto;
+  resize: none;
+  box-sizing: border-box;
+}
+
 #request-form {
   display: flex;
   flex-direction: column;
@@ -531,6 +539,17 @@ a {
   color: var(--muted);
   font-size: 1rem;
   line-height: 1.65;
+}
+
+.decision-panel h3 {
+  font-size: clamp(1.35rem, 2.5vw, 1.9rem);
+  line-height: 1.2;
+  margin-bottom: 0.65rem;
+}
+
+.decision-panel .decision-reason {
+  font-size: 1rem;
+  line-height: 1.6;
 }
 
 .candidate-grid {

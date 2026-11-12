@@ -19,7 +19,7 @@ from .domain.assessment import DecisionAction, EvidenceOrigin
 from .domain.checkout import PurchaseManifest
 from .domain.controlled_offers import load_controlled_offers
 from .domain.models import RequestInput, ShoppingSession, TimelineEvent
-from .domain.policy import decide_live
+from .domain.policy import decide_live, investigation_candidates
 from .orchestrator import Orchestrator
 from .persistence import LiveShoppingRepository, SessionRepository
 from .providers.catalog import FixtureCatalog
@@ -58,6 +58,9 @@ class LiveShoppingResponse(BaseModel):
     snapshot_id: str
     status: str
     result: ShoppingResult
+
+class InvestigationSelectionInput(BaseModel):
+    product_id: str = Field(min_length=1)
 
 class CheckoutManifestInput(BaseModel):
     snapshot_id: UUID
@@ -169,7 +172,7 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
         checkout_repository.initialize()
         yield
 
-    app = FastAPI(title="Ancilla · fixture research demo", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Ancilla · Uncertainty-Aware Shopping Agent", version="0.1.0", lifespan=lifespan)
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
     )
@@ -231,7 +234,7 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "data_mode": "fixture", "checkout_available": False}
+        return {"status": "ok", "data_mode": "live", "checkout_available": False}
 
     @app.get("/api/products/search")
     def search_products(
@@ -613,6 +616,78 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
             status="assessed",
             result=updated,
         )
+
+    @app.get("/api/shopping/{snapshot_id}/checkout-offer")
+    def get_checkout_offer(
+        snapshot_id: UUID,
+        request: Request,
+    ):
+        owner = owner_hash(request)
+
+        try:
+            shopping, status, _ = live_repository.get(
+                str(snapshot_id),
+                owner,
+            )
+        except KeyError as error:
+            raise HTTPException(
+                status_code=404,
+                detail="Shopping session not found.",
+            ) from error
+
+        if status != "assessed":
+            return {"available": False}
+
+        decision = shopping.decision
+
+        if (
+            decision is None
+            or decision.action != DecisionAction.RECOMMEND
+            or not decision.candidate_id
+        ):
+            return {"available": False}
+
+        offers_path = Path(
+            os.environ.get(
+                "ANCILLA_CONTROLLED_OFFERS_PATH",
+                str(ROOT / "controlled_offers.json"),
+            )
+        )
+
+        offers = load_controlled_offers(offers_path)
+
+        for offer in offers.values():
+            if offer.product_id != decision.candidate_id:
+                continue
+
+            product = next(
+                (
+                    item for item in shopping.products
+                    if item.id == offer.product_id
+                ),
+                None,
+            )
+
+            if product is None:
+                continue
+
+            if (
+                offer.product_title != product.title
+                or not offer.sandbox_only
+            ):
+                continue
+
+            return {
+                "available": True,
+                "offer_id": offer.offer_id,
+                "product_id": offer.product_id,
+                "product_title": offer.product_title,
+                "currency": offer.currency,
+                "unit_price": str(offer.unit_price),
+                "sandbox_only": True,
+            }
+
+        return {"available": False}
 
     @app.post(
         "/api/checkout/manifests",

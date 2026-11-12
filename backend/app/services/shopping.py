@@ -262,7 +262,11 @@ class ShoppingService:
         products = self.catalog.search(
             query=requirements.search_query,
             limit=limit,
-            max_price=None,
+            max_price=(
+                requirements.budget
+                if requirements.currency == "USD"
+                else None
+            ),
         )
 
         assessments = [

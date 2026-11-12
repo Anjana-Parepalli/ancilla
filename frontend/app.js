@@ -1,6 +1,11 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+let activeSnapshotId = null;
+let investigationBusy = false;
+let activeDecision = null;
+const SNAPSHOT_STORAGE_KEY = "ancilla_active_snapshot";
+const REQUEST_STORAGE_KEY = "ancilla_request_inputs";
 
 function element(tag, className = "", text = "") {
   const node = document.createElement(tag);
@@ -281,6 +286,43 @@ function renderProduct(product, assessment = null) {
     card.append(renderAssessment(assessment));
   }
 
+  if (
+    activeDecision?.action === "investigate" &&
+    activeDecision.candidate_id === product.id &&
+    activeSnapshotId
+  ) {
+    const investigationBox = element(
+      "div",
+      "product-investigation"
+    );
+
+    investigationBox.append(
+      element(
+        "p",
+        "muted",
+        `Unresolved: ${
+          activeDecision.investigation_target ||
+          "Product requirement"
+        }`
+      )
+    );
+
+    const button = element(
+      "button",
+      "primary-button",
+      investigationBusy
+        ? "Investigating evidence…"
+        : "Investigate this product ↗"
+    );
+
+    button.type = "button";
+    button.disabled = investigationBusy;
+    button.addEventListener("click", runInvestigation);
+
+    investigationBox.append(button);
+    card.append(investigationBox);
+  }
+
   return card;
 }
 
@@ -336,6 +378,7 @@ function renderProducts(products, assessments = []) {
 
 function renderDecision(decision, products = []) {
   const panel = $("decision-panel");
+  activeDecision = decision;
   panel.replaceChildren();
 
   if (!decision) {
@@ -364,7 +407,7 @@ function renderDecision(decision, products = []) {
     element("p", "decision-reason", decision.reason)
   );
 
-  if (decision.candidate_id) {
+  if (decision.candidate_id && action !== "investigate") {
     const product = products.find(
       (item) => item.id === decision.candidate_id
     );
@@ -386,16 +429,6 @@ function renderDecision(decision, products = []) {
     );
   }
 
-  if (action === "investigate" && decision.investigation_target) {
-    panel.append(
-      element(
-        "p",
-        "decision-detail",
-        `Investigation target: ${decision.investigation_target}`
-      )
-    );
-  }
-
   if (action === "recommend") {
     panel.append(
       element(
@@ -408,6 +441,135 @@ function renderDecision(decision, products = []) {
     );
   }
 
+  panel.hidden = false;
+}
+
+function renderInvestigations(investigations = []) {
+  const panel = $("investigation-panel");
+  panel.replaceChildren();
+
+  if (!investigations.length) {
+    panel.hidden = true;
+    return;
+  }
+
+  const details = document.createElement("details");
+  details.className = "investigation-details";
+
+  const summary = element(
+    "summary",
+    "",
+    `Evidence & verification history (${investigations.length})`
+  );
+
+  details.append(summary);
+
+  const timeline = element("div", "investigation-timeline");
+
+  for (const record of investigations) {
+    const item = element("article", "investigation-record");
+
+    item.append(
+      element(
+        "h4",
+        "",
+        `Product ${record.product_id} — ${record.claim}`
+      ),
+      element(
+        "p",
+        "muted",
+        `Outcome: ${record.outcome}`
+      )
+    );
+
+    if (record.source_title || record.source_url) {
+      const source = element("p", "investigation-source");
+
+      if (record.source_url) {
+        try {
+          const url = new URL(record.source_url);
+
+          if (url.protocol === "https:") {
+            const link = element(
+              "a",
+              "",
+              record.source_title || url.hostname
+            );
+
+            link.href = url.href;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+
+            source.append(link);
+          }
+        } catch {
+          source.textContent = "Invalid source URL";
+        }
+      } else {
+        source.textContent = record.source_title;
+      }
+
+      item.append(source);
+    }
+
+    if (record.evidence_excerpt) {
+      const quote = element(
+        "blockquote",
+        "investigation-evidence",
+        record.evidence_excerpt
+      );
+
+      item.append(quote);
+    }
+
+    if (record.evidence_explanation) {
+      item.append(
+        element(
+          "p",
+          "muted",
+          record.evidence_explanation
+        )
+      );
+    }
+
+    if (record.finding_status) {
+      item.append(
+        element(
+          "p",
+          "investigation-finding",
+          `Evidence assessment: ${record.finding_status}`
+        )
+      );
+    }
+
+    if (record.failure_reason) {
+      item.append(
+        element(
+          "p",
+          "investigation-failure",
+          `Investigation failed: ${record.failure_reason}`
+        )
+      );
+    }
+
+    const before = record.decision_before?.action;
+    const after = record.decision_after?.action;
+
+    if (before || after) {
+      item.append(
+        element(
+          "p",
+          "investigation-transition",
+          `Decision: ${before || "unknown"} → ${after || "unknown"}`
+        )
+      );
+    }
+
+    timeline.append(item);
+  }
+
+  details.append(timeline);
+  panel.append(details);
   panel.hidden = false;
 }
 
@@ -446,8 +608,104 @@ async function shoppingRequest(url, options = {}) {
   }
 }
 
+function renderShoppingSnapshot(snapshot) {
+  activeSnapshotId = snapshot.snapshot_id;
+
+  renderRequirements(snapshot.result.requirements);
+
+  renderDecision(
+    snapshot.result.decision,
+    snapshot.result.products
+  );
+
+  renderProducts(
+    snapshot.result.products,
+    snapshot.result.assessments
+  );
+
+  renderInvestigations(
+    snapshot.result.investigations || []
+  );
+
+  if (snapshot.status === "discovered") {
+    const button = element(
+      "button",
+      "primary-button",
+      "Retry AI analysis ↗"
+    );
+
+    button.type = "button";
+    button.addEventListener("click", retryAssessment);
+
+    $("decision-panel").replaceChildren(button);
+    $("decision-panel").hidden = false;
+  }
+
+  $("analysis-status").hidden = true;
+}
+
+async function runInvestigation() {
+  if (!activeSnapshotId || investigationBusy) {
+    return;
+  }
+
+  investigationBusy = true;
+  $("error-message").hidden = true;
+
+  const button = $("candidate-grid").querySelector(
+    ".product-investigation button"
+  );
+
+  if (button) {
+    button.disabled = true;
+    button.textContent =
+      "Searching external sources and assessing evidence…";
+    button.setAttribute("aria-busy", "true");
+  }
+
+  $("analysis-status").hidden = true;
+
+  try {
+    const updated = await shoppingRequest(
+      `/api/shopping/${encodeURIComponent(activeSnapshotId)}/investigate`,
+      { method: "POST" }
+    );
+
+    renderRequirements(updated.result.requirements);
+
+    renderDecision(
+      updated.result.decision,
+      updated.result.products
+    );
+
+    renderInvestigations(updated.result.investigations);
+
+    renderProducts(
+      updated.result.products,
+      updated.result.assessments
+    );
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    investigationBusy = false;
+    $("analysis-status").hidden = true;
+
+    const currentButton = $("candidate-grid").querySelector(
+      ".product-investigation button"
+    );
+
+    if (currentButton) {
+      currentButton.disabled = false;
+      currentButton.textContent = "Investigate this product ↗";
+      currentButton.removeAttribute("aria-busy");
+    }
+  }
+}
+
 $("request-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  activeSnapshotId = null;
+  localStorage.removeItem(SNAPSHOT_STORAGE_KEY);
 
   const request = $("request-text").value.trim();
   const limit = Number($("product-limit").value);
@@ -457,10 +715,16 @@ $("request-form").addEventListener("submit", async (event) => {
     return;
   }
 
+  localStorage.setItem(
+    REQUEST_STORAGE_KEY,
+    JSON.stringify({ request, limit })
+  );
+
   $("error-message").hidden = true;
   $("requirements").hidden = true;
   $("results").hidden = true;
   renderDecision(null);
+  renderInvestigations([]);
   $("candidate-count").textContent = "";
 
   setBusy(true);
@@ -478,6 +742,9 @@ $("request-form").addEventListener("submit", async (event) => {
         body: JSON.stringify({ request, limit }),
       }
     );
+
+    activeSnapshotId = discovered.snapshot_id;
+    localStorage.setItem(SNAPSHOT_STORAGE_KEY, activeSnapshotId);
 
     renderRequirements(discovered.result.requirements);
 
@@ -523,20 +790,28 @@ $("request-form").addEventListener("submit", async (event) => {
         }
       );
 
+      renderDecision(
+        assessed.result.decision,
+        assessed.result.products
+      );
+
       renderProducts(
         assessed.result.products,
         assessed.result.assessments
       );
 
-      renderDecision(
-        assessed.result.decision,
-        assessed.result.products
-      );
+      renderInvestigations(assessed.result.investigations);
     } catch (error) {
       showError(
-        "Products were discovered, but AI analysis " +
-        "is temporarily unavailable. Your product listings remain visible."
+        "AI analysis is temporarily unavailable. " +
+        "Your discovered products have been saved."
       );
+
+      const saved = await shoppingRequest(
+        `/api/shopping/${encodeURIComponent(activeSnapshotId)}`
+      );
+
+      renderShoppingSnapshot(saved);
     } finally {
       $("analysis-status").hidden = true;
     }
@@ -546,3 +821,97 @@ $("request-form").addEventListener("submit", async (event) => {
     setBusy(false);
   }
 });
+
+async function retryAssessment() {
+  if (!activeSnapshotId) {
+    return;
+  }
+
+  $("error-message").hidden = true;
+  $("analysis-status").textContent =
+    "Retrying AI analysis of your saved products…";
+  $("analysis-status").hidden = false;
+
+  try {
+    const assessed = await shoppingRequest(
+      `/api/shopping/${encodeURIComponent(activeSnapshotId)}/assess`,
+      { method: "POST" }
+    );
+
+    renderShoppingSnapshot(assessed);
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    $("analysis-status").hidden = true;
+  }
+}
+
+const requestTextarea = $("request-text");
+
+function resizeRequestTextarea() {
+  requestTextarea.style.height = "auto";
+  requestTextarea.style.height =
+    `${requestTextarea.scrollHeight}px`;
+}
+
+requestTextarea.addEventListener("input", resizeRequestTextarea);
+
+async function restoreShoppingSnapshot() {
+  const snapshotId = localStorage.getItem(
+    SNAPSHOT_STORAGE_KEY
+  );
+
+  if (!snapshotId) {
+    return;
+  }
+
+  try {
+    $("analysis-status").textContent =
+      "Restoring your previous shopping session…";
+
+    $("analysis-status").hidden = false;
+
+    const snapshot = await shoppingRequest(
+      `/api/shopping/${encodeURIComponent(snapshotId)}`
+    );
+
+    renderShoppingSnapshot(snapshot);
+
+    const savedInputs = localStorage.getItem(
+      REQUEST_STORAGE_KEY
+    );
+
+    if (savedInputs) {
+      try {
+        const { request, limit } = JSON.parse(savedInputs);
+
+        if (typeof request === "string") {
+          $("request-text").value = request;
+        }
+
+        resizeRequestTextarea();
+
+        if (
+          Number.isInteger(limit) &&
+          limit >= 1 &&
+          limit <= 30
+        ) {
+          $("product-limit").value = String(limit);
+        }
+      } catch {
+        localStorage.removeItem(REQUEST_STORAGE_KEY);
+      }
+    }
+  } catch (error) {
+    localStorage.removeItem(SNAPSHOT_STORAGE_KEY);
+    activeSnapshotId = null;
+
+    $("analysis-status").hidden = true;
+
+    if (!error.message.includes("not found")) {
+      showError(error.message);
+    }
+  }
+}
+
+restoreShoppingSnapshot();
