@@ -544,6 +544,31 @@ a {
 }
 
 /* ==========================================
+   INVESTIGATION DETAILS
+   ========================================== */
+
+.investigation-details {
+  margin-top: 1.5rem;
+}
+
+.investigation-details > summary {
+  padding: 1rem 0;
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+  cursor: pointer;
+}
+
+.investigation-details > summary:hover {
+  color: var(--lavender-600);
+}
+
+.investigation-timeline {
+  margin-top: 1rem;
+}
+
+/* ==========================================
    DECISION SUMMARY
    ========================================== */
 
@@ -611,9 +636,8 @@ a {
 /* Checkout section */
 
 .checkout-section {
-  margin-top: 2rem;
+  margin: 0;
   padding: 1.75rem;
-
   background: var(--white);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -628,7 +652,7 @@ a {
 }
 
 .checkout-content {
-  padding: 0.5rem 0;
+  padding-top: 0.5rem;
 }
 
 .checkout-panel h3 {
