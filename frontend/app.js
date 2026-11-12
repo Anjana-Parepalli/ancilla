@@ -641,7 +641,11 @@ async function shoppingRequest(url, options = {}) {
 
   if (!response.ok) {
     if (response.status === 409) {
-      throw new Error("Assessment is already running or completed.");
+      const payload = await response.json().catch(() => ({}));
+
+      throw new Error(
+        payload.detail || "The requested operation conflicts with its current state."
+      );
     }
 
     if (response.status === 404) {
@@ -662,7 +666,567 @@ async function shoppingRequest(url, options = {}) {
   }
 }
 
+async function createSandboxOrder(manifestId, button) {
+  if (button.disabled) return;
+
+  button.disabled = true;
+  button.textContent = "Opening PayPal Sandbox…";
+
+  try {
+    const order = await shoppingRequest("/api/checkout/orders", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        manifest_id: manifestId,
+      }),
+    });
+
+    if (
+      order.status !== "awaiting_approval" ||
+      !order.approval_url
+    ) {
+      throw new Error("PayPal did not return an approval link.");
+    }
+
+    const approvalUrl = new URL(order.approval_url);
+
+    if (
+      approvalUrl.protocol !== "https:" ||
+      approvalUrl.hostname !== "www.sandbox.paypal.com"
+    ) {
+      throw new Error("Unexpected PayPal approval destination.");
+    }
+
+    sessionStorage.setItem(
+      "ancilla_pending_checkout",
+      JSON.stringify({
+        manifest_id: manifestId,
+        paypal_order_id: order.paypal_order_id,
+      })
+    );
+
+    window.location.assign(approvalUrl.href);
+  } catch (error) {
+    button.textContent = "Continue to PayPal Sandbox ↗";
+
+    // Do not blindly retry after an ambiguous order-creation failure.
+    button.disabled = true;
+
+    const message = element(
+      "p",
+      "checkout-error",
+      `Order creation could not be confirmed: ${error.message} ` +
+      "Do not retry this manifest automatically."
+    );
+
+    button.after(message);
+  }
+}
+
+async function authorizeAndCaptureSandbox(
+  manifest,
+  button
+) {
+  if (button.disabled) return;
+
+  button.disabled = true;
+  button.textContent = "Verifying Sandbox payment…";
+
+  const panel = $("checkout-panel");
+
+  try {
+    const authorization = await shoppingRequest(
+      "/api/checkout/authorize",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          manifest_id: manifest.manifest_id,
+          acknowledged_total: Number(
+            manifest.total
+          ).toFixed(2),
+          acknowledged_currency: manifest.currency,
+          acknowledged_offer_id: manifest.controlled_offer_id,
+          confirm: true,
+        }),
+      }
+    );
+
+    if (authorization.status !== "authorized") {
+      throw new Error(
+        "Purchase authorization could not be confirmed."
+      );
+    }
+
+    const capture = await shoppingRequest(
+      "/api/checkout/capture",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          manifest_id: manifest.manifest_id,
+        }),
+      }
+    );
+
+    if (
+      capture.status !== "captured" ||
+      !capture.paypal_capture_id
+    ) {
+      throw new Error(
+        "Payment capture could not be verified."
+      );
+    }
+
+    sessionStorage.removeItem("ancilla_pending_checkout");
+    sessionStorage.removeItem("ancilla_checkout_manifest");
+
+    panel.replaceChildren(
+      element("h3", "", "Sandbox payment captured"),
+      element(
+        "p",
+        "",
+        `Verified capture ID: ${capture.paypal_capture_id}`
+      ),
+      element(
+        "p",
+        "muted",
+        "PayPal Sandbox transaction. No real money transferred."
+      )
+    );
+
+  } catch (error) {
+    panel.append(
+      element(
+        "p",
+        "checkout-error",
+        "Payment completion could not be verified: " +
+        error.message +
+        " Do not retry capture automatically."
+      )
+    );
+
+    button.textContent = "Capture status unverified";
+    button.disabled = true;
+  }
+}
+
+async function recoverApprovedCheckout(manifestId) {
+  const panel = $("checkout-panel");
+  panel.dataset.recovering = "true";
+
+  panel.hidden = false;
+  panel.replaceChildren(
+    element("h3", "", "Recovering approved Sandbox purchase…")
+  );
+
+  try {
+    const response = await shoppingRequest(
+      `/api/checkout/manifests/${encodeURIComponent(manifestId)}/approval`
+    );
+
+    if (
+      response.status !== "approved" ||
+      !response.manifest
+    ) {
+      throw new Error(
+        "The existing Sandbox purchase could not be verified."
+      );
+    }
+
+    const manifest = response.manifest;
+
+    const review = element("div", "checkout-review");
+
+    review.append(
+      element("h3", "", "Confirm your Sandbox purchase"),
+      element("p", "", manifest.product_title),
+      element(
+        "p",
+        "checkout-total",
+        `Total: ${formatMoney(manifest.total, manifest.currency)}`
+      ),
+      element(
+        "p",
+        "muted",
+        "PayPal buyer approval has been verified. " +
+        "Payment has not yet been captured."
+      )
+    );
+
+    const confirmation = document.createElement("label");
+    confirmation.className = "checkout-confirmation";
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+
+    confirmation.append(
+      checkbox,
+      document.createTextNode(
+        " I explicitly authorize this Sandbox payment."
+      )
+    );
+
+    const button = element(
+      "button",
+      "primary-button",
+      "Authorize and capture Sandbox payment"
+    );
+
+    button.type = "button";
+    button.disabled = true;
+
+    checkbox.addEventListener("change", () => {
+      button.disabled = !checkbox.checked;
+    });
+
+    button.addEventListener("click", () => {
+      void authorizeAndCaptureSandbox(manifest, button);
+    });
+
+    review.append(confirmation, button);
+    panel.replaceChildren(review);
+
+  } catch (error) {
+    panel.replaceChildren(
+      element("h3", "", "Checkout recovery failed"),
+      element("p", "checkout-error", error.message)
+    );
+  }
+}
+
+async function handlePayPalReturn() {
+  const params = new URLSearchParams(window.location.search);
+  const returnedOrderId = params.get("token");
+  const cancelled = params.get("paypal_cancel") === "1";
+
+  const pendingRaw = sessionStorage.getItem(
+    "ancilla_pending_checkout"
+  );
+  const manifestRaw = sessionStorage.getItem(
+    "ancilla_checkout_manifest"
+  );
+
+  if (!pendingRaw || !manifestRaw) return;
+
+  let pending;
+  let manifest;
+
+  try {
+    pending = JSON.parse(pendingRaw);
+    manifest = JSON.parse(manifestRaw);
+  } catch {
+    return;
+  }
+
+  if (cancelled) {
+    sessionStorage.removeItem("ancilla_pending_checkout");
+    sessionStorage.removeItem("ancilla_checkout_manifest");
+    return;
+  }
+
+  // Verify approval with the backend, even if PayPal's
+  // return parameters have already been removed.
+  let verifiedOrderId = returnedOrderId;
+
+  if (!verifiedOrderId) {
+    const verification = await shoppingRequest(
+      `/api/checkout/manifests/${encodeURIComponent(
+        pending.manifest_id
+      )}/approval`
+    );
+
+    if (verification.status !== "approved") {
+      return;
+    }
+
+    verifiedOrderId = verification.paypal_order_id;
+  }
+
+  const panel = $("checkout-panel");
+  panel.hidden = false;
+
+  if (verifiedOrderId !== pending.paypal_order_id) {
+    panel.replaceChildren(
+      element(
+        "p",
+        "checkout-error",
+        "The returned PayPal order does not match this purchase."
+      )
+    );
+    return;
+  }
+
+  const review = element("div", "checkout-review");
+
+  review.append(
+    element("h3", "", "Confirm your Sandbox purchase"),
+    element("p", "", manifest.product_title),
+    element("p", "", `Merchant: ${manifest.merchant_id}`),
+    element(
+      "p",
+      "checkout-total",
+      `Total: ${formatMoney(manifest.total, manifest.currency)}`
+    ),
+    element(
+      "p",
+      "muted",
+      "You returned from PayPal Sandbox. " +
+      "Payment has not yet been captured or verified."
+    )
+  );
+
+  const confirmation = document.createElement("label");
+  confirmation.className = "checkout-confirmation";
+
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+
+  confirmation.append(
+    checkbox,
+    document.createTextNode(
+      " I explicitly authorize Ancilla to capture this " +
+      "Sandbox payment for the displayed amount."
+    )
+  );
+
+  const captureButton = element(
+    "button",
+    "primary-button",
+    "Authorize and capture Sandbox payment"
+  );
+
+  captureButton.type = "button";
+  captureButton.disabled = true;
+
+  checkbox.addEventListener("change", () => {
+    captureButton.disabled = !checkbox.checked;
+  });
+
+  captureButton.addEventListener("click", () => {
+    void authorizeAndCaptureSandbox(
+      manifest,
+      captureButton
+    );
+  });
+
+  review.append(confirmation, captureButton);
+  panel.replaceChildren(review);
+
+  // Remove PayPal's return parameters without changing the page.
+  window.history.replaceState(
+    {},
+    "",
+    window.location.pathname
+  );
+}
+
+async function reviewSandboxPurchase(
+  snapshotId,
+  offerId,
+  button
+) {
+  if (button.disabled) {
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "Preparing purchase review…";
+
+  try {
+    const manifest = await shoppingRequest(
+      "/api/checkout/manifests",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          snapshot_id: snapshotId,
+          offer_id: offerId,
+        }),
+      }
+    );
+
+    if (activeSnapshotId !== snapshotId) {
+      return;
+    }
+
+    sessionStorage.setItem(
+      "ancilla_checkout_manifest",
+      JSON.stringify(manifest)
+    );
+
+    const panel = $("checkout-panel");
+
+    const review = element(
+      "div",
+      "checkout-review"
+    );
+
+    review.append(
+      element("h3", "", "Review your Sandbox purchase"),
+      element("p", "", manifest.product_title),
+      element(
+        "p",
+        "",
+        `Merchant: ${manifest.merchant_id}`
+      ),
+      element(
+        "p",
+        "",
+        `Quantity: ${manifest.quantity}`
+      ),
+      element(
+        "p",
+        "",
+        `Unit price: ${formatMoney(
+          manifest.unit_price,
+          manifest.currency
+        )}`
+      ),
+      element(
+        "p",
+        "",
+        `Shipping: ${formatMoney(
+          manifest.shipping,
+          manifest.currency
+        )}`
+      ),
+      element(
+        "p",
+        "",
+        `Tax: ${formatMoney(
+          manifest.tax,
+          manifest.currency
+        )}`
+      )
+    );
+
+    const total = element(
+      "p",
+      "checkout-total",
+      `Total: ${formatMoney(
+        manifest.total,
+        manifest.currency
+      )}`
+    );
+
+    review.append(total);
+
+    review.append(
+      element(
+        "p",
+        "muted",
+        "This is a PayPal Sandbox transaction. " +
+        "No real money will be transferred. " +
+        "Reviewing these terms does not authorize payment."
+      )
+    );
+
+    const continueButton = element(
+      "button",
+      "primary-button",
+      "Continue to PayPal Sandbox ↗"
+    );
+
+    continueButton.type = "button";
+
+    continueButton.addEventListener("click", () => {
+      void createSandboxOrder(manifest.manifest_id, continueButton);
+    });
+
+    // Step 5C will connect this button to order creation.
+    review.append(continueButton);
+
+    panel.replaceChildren(review);
+
+  } catch (error) {
+    if (activeSnapshotId === snapshotId) {
+      button.disabled = false;
+      button.textContent = "Review Sandbox purchase ↗";
+
+      const message = element(
+        "p",
+        "checkout-error",
+        error.message
+      );
+
+      button.after(message);
+    }
+  }
+}
+
 async function renderCheckoutEligibility(snapshot) {
+  const receiptResponse = await shoppingRequest(
+    `/api/shopping/${encodeURIComponent(
+      snapshot.snapshot_id
+    )}/checkout-receipt`
+  );
+
+  if (activeSnapshotId !== snapshot.snapshot_id) {
+    return;
+  }
+
+  if (receiptResponse.available) {
+    const panel = $("checkout-panel");
+
+    panel.dataset.checkoutState = "captured";
+    panel.hidden = false;
+
+    panel.replaceChildren(
+      element("h3", "", "Sandbox payment captured"),
+      element("p", "", receiptResponse.product_title),
+      element(
+        "p",
+        "checkout-total",
+        `Total: ${formatMoney(
+          receiptResponse.total,
+          receiptResponse.currency
+        )}`
+      ),
+      element(
+        "p",
+        "",
+        `Verified capture ID: ${receiptResponse.paypal_capture_id}`
+      ),
+      element(
+        "p",
+        "muted",
+        "Verified PayPal Sandbox capture. " +
+        "No real retailer purchase was made."
+      )
+    );
+
+    return;
+  }
+  
+  if (
+    sessionStorage.getItem("ancilla_pending_checkout") &&
+    sessionStorage.getItem("ancilla_checkout_manifest")
+  ) {
+    return;
+  }
+
+  if ($("checkout-panel").dataset.recovering === "true") {
+    return;
+  }
+
+  // Never replace an in-progress PayPal checkout
+  // with the ordinary checkout eligibility display.
+  if (
+    sessionStorage.getItem("ancilla_pending_checkout") &&
+    sessionStorage.getItem("ancilla_checkout_manifest")
+  ) {
+    return;
+  }
+
   const panel = $("checkout-panel");
   panel.replaceChildren();
   panel.hidden = true;
@@ -700,6 +1264,10 @@ async function renderCheckoutEligibility(snapshot) {
     const response = await shoppingRequest(
       `/api/shopping/${encodeURIComponent(snapshotId)}/checkout-offer`
     );
+
+    if (panel.dataset.checkoutState === "captured") {
+      return;
+    }
 
     // Ignore responses belonging to an older shopping session.
     if (activeSnapshotId !== snapshotId) {
@@ -743,8 +1311,14 @@ async function renderCheckoutEligibility(snapshot) {
     );
 
     button.type = "button";
-    button.dataset.offerId = response.offer_id;
-    button.disabled = true;
+
+    button.addEventListener("click", () => {
+      void reviewSandboxPurchase(
+        snapshotId,
+        response.offer_id,
+        button
+      );
+    });
 
     panel.append(button);
   } catch (error) {
@@ -911,6 +1485,7 @@ $("request-form").addEventListener("submit", async (event) => {
   $("requirements").hidden = true;
   $("results").hidden = true;
   activeInvestigations = [];
+  delete $("checkout-panel").dataset.checkoutState;
   renderDecision(null);
   $("checkout-panel").replaceChildren();
   $("checkout-panel").hidden = true;
@@ -1106,7 +1681,9 @@ async function restoreShoppingSnapshot() {
   }
 }
 
-restoreShoppingSnapshot();
+void restoreShoppingSnapshot().then(() => {
+  void handlePayPalReturn();
+});
 
 $("request-text").addEventListener(
   "input",

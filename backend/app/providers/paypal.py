@@ -228,8 +228,8 @@ class PayPalSandboxClient:
                 "payment_source": {
                     "paypal": {
                         "experience_context": {
-                            "return_url": "http://localhost:8000/",
-                            "cancel_url": "http://localhost:8000/",
+                            "return_url": "http://127.0.0.1:8000/?paypal_return=1",
+                            "cancel_url": "http://127.0.0.1:8000/?paypal_cancel=1",
                             "user_action": "PAY_NOW",
                         }
                     }

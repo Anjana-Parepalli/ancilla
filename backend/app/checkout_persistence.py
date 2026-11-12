@@ -423,6 +423,33 @@ class CheckoutRepository:
 
             return manifest, paypal_order_id
 
+    def get_captured_receipt(
+        self,
+        snapshot_id: str,
+        owner_hash: str,
+    ) -> tuple[PurchaseManifest, str] | None:
+        """Read the latest verified capture for an owned shopping session."""
+
+        with closing(sqlite3.connect(self.path)) as connection:
+            row = connection.execute(
+                """
+                SELECT payload, paypal_capture_id
+                FROM checkout_manifests
+                WHERE snapshot_id = ?
+                AND owner_hash = ?
+                AND status = 'captured'
+                AND paypal_capture_id IS NOT NULL
+                ORDER BY rowid DESC
+                LIMIT 1
+                """,
+                (snapshot_id, owner_hash),
+            ).fetchone()
+
+        if row is None:
+            return None
+
+        manifest = PurchaseManifest.model_validate_json(row[0])
+        return manifest, row[1]
     
     def record_capture(
         self,
@@ -558,6 +585,39 @@ class CheckoutRepository:
                 raise ValueError("Purchase authorization failed")
 
             return manifest
+
+
+    def get_order_for_verification(
+        self,
+        manifest_id: str,
+        owner_hash: str,
+    ) -> tuple[PurchaseManifest, str]:
+        """Read an existing PayPal order without changing checkout state."""
+
+        with closing(sqlite3.connect(self.path)) as connection:
+            row = connection.execute(
+                """
+                SELECT payload, paypal_order_id
+                FROM checkout_manifests
+                WHERE id = ?
+                AND owner_hash = ?
+                """,
+                (manifest_id, owner_hash),
+            ).fetchone()
+
+        if row is None:
+            raise ValueError("Checkout manifest not found")
+
+        payload, order_id = row
+
+        if not order_id:
+            raise ValueError(
+                "No PayPal order exists for this manifest"
+            )
+
+        manifest = PurchaseManifest.model_validate_json(payload)
+
+        return manifest, order_id
 
 
     def get_manifest_for_authorization(

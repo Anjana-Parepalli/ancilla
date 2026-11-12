@@ -153,6 +153,22 @@ def test_live_investigation_updates_persisted_decision(
 
     from backend.app import main as main_module
 
+    monkeypatch.setattr(
+        main_module,
+        "TavilySearchProvider",
+        lambda: object(),
+    )
+    monkeypatch.setattr(
+        main_module,
+        "KernelBrowserProvider",
+        lambda: object(),
+    )
+    monkeypatch.setattr(
+        main_module,
+        "GeminiClient",
+        lambda: object(),
+    )
+
     product_id = "laptop-test"
     claim = "Has at least 32 GB installed RAM"
 
@@ -309,6 +325,22 @@ def test_live_investigation_provider_failure(
     """Provider failures are recorded without changing product evidence."""
 
     from backend.app import main as main_module
+
+    monkeypatch.setattr(
+        main_module,
+        "TavilySearchProvider",
+        lambda: object(),
+    )
+    monkeypatch.setattr(
+        main_module,
+        "KernelBrowserProvider",
+        lambda: object(),
+    )
+    monkeypatch.setattr(
+        main_module,
+        "GeminiClient",
+        lambda: object(),
+    )
 
     product_id = "laptop-test"
     claim = "Has at least 32 GB installed RAM"

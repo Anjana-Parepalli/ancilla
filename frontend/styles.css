@@ -666,7 +666,9 @@ a {
   width: 100%;
 }
 
-/* Checkout section */
+/* ==========================================
+   CHECKOUT SECTION
+   ========================================== */
 
 .checkout-section {
   margin: 0;
@@ -696,6 +698,62 @@ a {
 
 .checkout-panel p {
   line-height: 1.6;
+}
+
+.checkout-review {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.checkout-review h3 {
+  font-size: 1.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.checkout-review p {
+  margin: 0;
+}
+
+.checkout-total {
+  margin-top: 0.75rem !important;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.checkout-review .primary-button {
+  margin-top: 1rem;
+  align-self: flex-start;
+}
+
+.checkout-error {
+  color: #b91c1c;
+  margin-top: 0.75rem;
+}
+
+.checkout-confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.checkout-confirmation input {
+  margin-top: 0.25rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  flex-shrink: 0;
+}
+
+.checkout-review button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* ==========================================

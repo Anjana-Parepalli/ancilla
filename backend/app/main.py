@@ -659,6 +659,41 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
             result=updated,
         )
 
+    @app.get("/api/shopping/{snapshot_id}/checkout-receipt")
+    def get_checkout_receipt(
+        snapshot_id: UUID,
+        request: Request,
+    ):
+        owner = owner_hash(request)
+
+        try:
+            live_repository.get(str(snapshot_id), owner)
+        except KeyError as error:
+            raise HTTPException(
+                status_code=404,
+                detail="Shopping session not found.",
+            ) from error
+
+        result = checkout_repository.get_captured_receipt(
+            str(snapshot_id),
+            owner,
+        )
+
+        if result is None:
+            return {"available": False}
+
+        manifest, capture_id = result
+
+        return {
+            "available": True,
+            "status": "captured",
+            "product_title": manifest.product_title,
+            "total": str(manifest.total),
+            "currency": manifest.currency,
+            "paypal_capture_id": capture_id,
+            "sandbox_only": True,
+        }
+
     @app.get("/api/shopping/{snapshot_id}/checkout-offer")
     def get_checkout_offer(
         snapshot_id: UUID,
@@ -864,6 +899,61 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
                 status_code=409,
                 detail=str(error),
             ) from error
+
+    @app.get("/api/checkout/manifests/{manifest_id}/approval")
+    def get_checkout_approval(
+        manifest_id: UUID,
+        request: Request,
+    ):
+        owner = owner_hash(request)
+
+        try:
+            manifest, order_id = (
+                checkout_repository.get_order_for_verification(
+                    str(manifest_id),
+                    owner,
+                )
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=404,
+                detail=str(error),
+            ) from error
+
+        try:
+            paypal = PayPalSandboxClient()
+            order = paypal.get_order(order_id)
+
+            validate_approved_order(
+                order=order,
+                manifest=manifest,
+                expected_order_id=order_id,
+            )
+
+        except ValueError as error:
+            return {
+                "manifest_id": str(manifest_id),
+                "status": "verification_failed",
+                "detail": str(error),
+            }
+
+        except requests.RequestException:
+            logger.exception(
+                "PayPal approval recovery failed for manifest %s",
+                manifest_id,
+            )
+
+            raise HTTPException(
+                status_code=502,
+                detail="Could not retrieve PayPal order status.",
+            ) from None
+
+        return {
+            "manifest_id": str(manifest_id),
+            "paypal_order_id": order_id,
+            "status": "approved",
+            "manifest": manifest.model_dump(mode="json"),
+        }
 
     @app.post("/api/checkout/capture")
     def capture_checkout_order(
