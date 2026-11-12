@@ -608,6 +608,39 @@ a {
   width: 100%;
 }
 
+/* Checkout section */
+
+.checkout-section {
+  margin-top: 2rem;
+  padding: 1.75rem;
+
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.checkout-section:has(#checkout-panel[hidden]) {
+  display: none;
+}
+
+.checkout-section .section-heading {
+  margin-bottom: 1.25rem;
+}
+
+.checkout-content {
+  padding: 0.5rem 0;
+}
+
+.checkout-panel h3 {
+  font-size: 1.15rem;
+  font-weight: 650;
+  margin-bottom: 0.75rem;
+}
+
+.checkout-panel p {
+  line-height: 1.6;
+}
+
 /* ==========================================
    RECOMMENDED PRODUCT
    ========================================== */

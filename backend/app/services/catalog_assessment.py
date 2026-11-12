@@ -157,7 +157,7 @@ def merge_catalog_assessment(
 
     if ClaimStatus.CONTRADICTED in statuses:
         feasibility = Feasibility.VIOLATED
-    elif all(
+    elif statuses and all(
         status == ClaimStatus.SUPPORTED
         for status in statuses
     ):

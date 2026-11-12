@@ -408,6 +408,7 @@ async def test_matching_unresolved_source_is_not_overwritten():
     assert browser.retrieve.await_count == 2
     assert assessor.assess_external_evidence.call_count == 2
 
+
 def make_product_with_offer():
     return Product.model_construct(
         id="laptop-test",
@@ -536,5 +537,67 @@ def test_no_catalog_offers_means_unknown_provenance():
         ),
     ],
 )
+
+
 def test_classify_investigation_failure(error, expected):
     assert classify_investigation_failure(error) == expected
+
+
+@pytest.mark.asyncio
+async def test_investigation_continues_after_temporary_gemini_failure():
+    product = make_product_with_offer()
+
+    first_url = "https://store.example.com/first"
+    second_url = "https://store.example.com/second"
+
+    sources = [
+        SearchResult(title="First source", url=first_url),
+        SearchResult(title="Second source", url=second_url),
+    ]
+
+    pages = {
+        url: RetrievedPage(
+            url=url,
+            title=product.title,
+            text="Product specifications",
+            retrieved_at=datetime.now(UTC),
+        )
+        for url in (first_url, second_url)
+    }
+
+    search = AsyncMock()
+    search.search.return_value = sources
+
+    browser = AsyncMock()
+    browser.retrieve.side_effect = lambda url: pages[url]
+
+    assessor = Mock()
+    assessor.assess_external_evidence.side_effect = [
+        ServerError(
+            503,
+            {"error": {"message": "Temporarily unavailable"}},
+        ),
+        ExternalEvidenceFinding(
+            claim="Supports product specifications",
+            product_match=ProductMatch.MATCH,
+            status=ClaimStatus.SUPPORTED,
+            explanation="The specification supports the claim.",
+            evidence_excerpt="Product specifications",
+        ),
+    ]
+
+    service = InvestigationService(
+        search_provider=search,
+        browser_provider=browser,
+        evidence_assessor=assessor,
+    )
+
+    result = await service.investigate_and_assess(
+        product,
+        "Supports product specifications",
+    )
+
+    assert result.outcome == "assessed"
+    assert result.page.url == second_url
+    assert result.attempted_urls == [first_url, second_url]
+    assert assessor.assess_external_evidence.call_count == 2

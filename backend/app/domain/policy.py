@@ -238,6 +238,72 @@ def select_preferred_candidate(
 
     return winners[0] if len(winners) == 1 else None
 
+def can_challenge_preferred(
+    preferred: LiveCandidateAssessment,
+    competitor: LiveCandidateAssessment,
+) -> bool:
+    """
+    Determine whether an unresolved competitor could
+    challenge the preferred supported candidate.
+
+    Missing or conflicting preference evidence is
+    treated conservatively.
+    """
+
+    preferred_preferences = {
+        claim.claim: claim.status
+        for claim in preferred.preferences
+    }
+
+    competitor_preferences = {
+        claim.claim: claim.status
+        for claim in competitor.preferences
+    }
+
+    # Without comparable preference evidence, we
+    # cannot establish that the competitor is inferior.
+    if not preferred_preferences:
+        return True
+
+    if preferred_preferences.keys() != competitor_preferences.keys():
+        return True
+
+    decisive = {
+        ClaimStatus.SUPPORTED,
+        ClaimStatus.CONTRADICTED,
+    }
+
+    if any(
+        status not in decisive
+        for status in (
+            *preferred_preferences.values(),
+            *competitor_preferences.values(),
+        )
+    ):
+        return True
+
+    strictly_better = False
+
+    for claim, preferred_status in preferred_preferences.items():
+        competitor_status = competitor_preferences[claim]
+
+        # The competitor is better on this preference.
+        if (
+            preferred_status == ClaimStatus.CONTRADICTED
+            and competitor_status == ClaimStatus.SUPPORTED
+        ):
+            return True
+
+        if (
+            preferred_status == ClaimStatus.SUPPORTED
+            and competitor_status == ClaimStatus.CONTRADICTED
+        ):
+            strictly_better = True
+
+    # Only dismiss a competitor when the preferred
+    # product strictly dominates it on known preferences.
+    return not strictly_better
+
 def decide_live(
     requirements: ShoppingRequirements,
     assessments: list[LiveCandidateAssessment],
@@ -297,7 +363,16 @@ def decide_live(
 
     preferred = select_preferred_candidate(satisfied)
 
-    if preferred is not None and not unresolved:
+    materially_unresolved = unresolved
+
+    if preferred is not None:
+        materially_unresolved = [
+            candidate
+            for candidate in unresolved
+            if can_challenge_preferred(preferred, candidate)
+        ]
+
+    if preferred is not None and not materially_unresolved:
         return ShoppingDecision(
             action=DecisionAction.RECOMMEND,
             candidate_id=preferred.product_id,
@@ -309,9 +384,9 @@ def decide_live(
             ),
         )
 
-    unknowns_by_product = investigation_candidates(unresolved)
+    unknowns_by_product = investigation_candidates(materially_unresolved)
 
-    for candidate in unresolved:
+    for candidate in materially_unresolved:
         for claim in unknowns_by_product.get(
             candidate.product_id, []
         ):

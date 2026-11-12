@@ -19,7 +19,7 @@ from .domain.assessment import DecisionAction, EvidenceOrigin
 from .domain.checkout import PurchaseManifest
 from .domain.controlled_offers import load_controlled_offers
 from .domain.models import RequestInput, ShoppingSession, TimelineEvent
-from .domain.policy import decide_live, investigation_candidates
+from .domain.policy import decide_live
 from .orchestrator import Orchestrator
 from .persistence import LiveShoppingRepository, SessionRepository
 from .providers.catalog import FixtureCatalog
@@ -172,7 +172,11 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
         checkout_repository.initialize()
         yield
 
-    app = FastAPI(title="Ancilla · Uncertainty-Aware Shopping Agent", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="Ancilla · Uncertainty-Aware Shopping Agent",
+        version="0.1.0",
+        lifespan=lifespan
+    )
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
     )

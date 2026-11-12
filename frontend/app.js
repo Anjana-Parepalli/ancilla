@@ -641,6 +641,103 @@ async function shoppingRequest(url, options = {}) {
   }
 }
 
+async function renderCheckoutEligibility(snapshot) {
+  const panel = $("checkout-panel");
+  panel.replaceChildren();
+  panel.hidden = true;
+
+  const snapshotId = snapshot.snapshot_id;
+
+  if (snapshot.status !== "assessed") {
+    return;
+  }
+
+  if (snapshot.result?.decision?.action !== "recommend") {
+    panel.hidden = false;
+
+    panel.append(
+      element("h3", "", "PayPal Sandbox checkout"),
+      element(
+        "p",
+        "muted",
+        "Checkout is unavailable because Ancilla has not " +
+        "recommended a product. Mandatory requirements or " +
+        "decision-relevant uncertainties must be resolved first."
+      )
+    );
+
+    return;
+  }
+
+  panel.hidden = false;
+  panel.append(
+    element("h3", "", "PayPal Sandbox checkout"),
+    element("p", "muted", "Checking controlled checkout eligibility…")
+  );
+
+  try {
+    const response = await shoppingRequest(
+      `/api/shopping/${encodeURIComponent(snapshotId)}/checkout-offer`
+    );
+
+    // Ignore responses belonging to an older shopping session.
+    if (activeSnapshotId !== snapshotId) {
+      return;
+    }
+
+    panel.replaceChildren(
+      element("h3", "", "PayPal Sandbox checkout")
+    );
+
+    if (!response.available) {
+      panel.append(
+        element(
+          "p",
+          "muted",
+          "No controlled PayPal Sandbox offer is available " +
+          "for this recommendation. Retailer checkout is not supported."
+        )
+      );
+      return;
+    }
+
+    panel.append(
+      element("p", "", response.product_title),
+      element(
+        "p",
+        "checkout-price",
+        formatMoney(response.unit_price, response.currency)
+      ),
+      element(
+        "p",
+        "muted",
+        "Sandbox-only offer. No payment has been initiated."
+      )
+    );
+
+    const button = element(
+      "button",
+      "primary-button",
+      "Review Sandbox purchase ↗"
+    );
+
+    button.type = "button";
+    button.dataset.offerId = response.offer_id;
+    button.disabled = true;
+
+    panel.append(button);
+  } catch (error) {
+    if (activeSnapshotId !== snapshotId) {
+      return;
+    }
+
+    panel.replaceChildren(
+      element("h3", "", "PayPal Sandbox checkout"),
+      element("p", "muted", `Eligibility check failed: ${error.message}`)
+    );
+  }
+}
+
 function renderShoppingSnapshot(snapshot) {
   activeSnapshotId = snapshot.snapshot_id;
 
@@ -659,6 +756,8 @@ function renderShoppingSnapshot(snapshot) {
   renderInvestigations(
     snapshot.result.investigations || []
   );
+
+  void renderCheckoutEligibility(snapshot);
 
   if (snapshot.status === "discovered") {
     const button = element(
@@ -717,6 +816,8 @@ async function runInvestigation() {
       updated.result.products,
       updated.result.assessments
     );
+
+    void renderCheckoutEligibility(updated);
   } catch (error) {
     showError(error.message);
   } finally {
@@ -757,6 +858,8 @@ $("request-form").addEventListener("submit", async (event) => {
   $("requirements").hidden = true;
   $("results").hidden = true;
   renderDecision(null);
+  $("checkout-panel").replaceChildren();
+  $("checkout-panel").hidden = true;
   renderInvestigations([]);
   $("candidate-count").textContent = "";
 
@@ -834,6 +937,8 @@ $("request-form").addEventListener("submit", async (event) => {
       );
 
       renderInvestigations(assessed.result.investigations);
+
+      void renderCheckoutEligibility(assessed);
     } catch (error) {
       showError(
         "AI analysis is temporarily unavailable. " +

@@ -202,6 +202,8 @@ class InvestigationService:
 
         attempted_urls: list[str] = []
 
+        temporary_assessment_failure = False
+
         # Preserve the best inconclusive finding, not merely the last page.
         matching_unresolved: InvestigationResult | None = None
         identity_unresolved: InvestigationResult | None = None
@@ -237,12 +239,23 @@ class InvestigationService:
             except (RuntimeError, ValueError, OSError):
                 continue
 
-            finding = await run_in_threadpool(
-                self.evidence_assessor.assess_external_evidence,
-                product=product,
-                claim=claim,
-                page=page,
-            )
+            try:
+                finding = await run_in_threadpool(
+                    self.evidence_assessor.assess_external_evidence,
+                    product=product,
+                    claim=claim,
+                    page=page,
+                )
+            except ServerError as error:
+                if getattr(error, "code", None) not in (503, 504):
+                    raise
+                temporary_assessment_failure = True
+                continue
+            except ClientError as error:
+                if getattr(error, "code", None) != 429:
+                    raise
+                temporary_assessment_failure = True
+                continue
 
             assessed_result = InvestigationResult(
                 product_name=product.title,
@@ -288,5 +301,9 @@ class InvestigationService:
             claim=claim,
             search_query=query,
             attempted_urls=attempted_urls,
-            outcome="no_accessible_source",
+            outcome=(
+                "provider_temporarily_unavailable"
+                if temporary_assessment_failure
+                else "no_accessible_source"
+            ),
         )

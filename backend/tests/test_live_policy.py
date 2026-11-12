@@ -7,6 +7,7 @@ from backend.app.domain.assessment import (
 )
 from backend.app.domain.policy import (
     LivePolicyContext,
+    can_challenge_preferred,
     decide_live,
     select_preferred_candidate,
 )
@@ -419,3 +420,77 @@ def test_context_enforces_total_investigation_budget():
     )
 
     assert decision.action == DecisionAction.ABSTAIN
+
+def test_recommends_when_unresolved_competitor_is_dominated():
+    preferred = make_candidate("A", Feasibility.SATISFIED)
+    competitor = make_candidate("B", Feasibility.UNRESOLVED)
+
+    preferred.preferences = [
+        ClaimAssessment(
+            claim="Noise cancellation",
+            status=ClaimStatus.SUPPORTED,
+            explanation="Supported.",
+        )
+    ]
+
+    competitor.preferences = [
+        ClaimAssessment(
+            claim="Noise cancellation",
+            status=ClaimStatus.CONTRADICTED,
+            explanation="Not supported.",
+        )
+    ]
+
+    decision = decide_live(
+        make_requirements(),
+        [preferred, competitor],
+    )
+
+    assert decision.action == DecisionAction.RECOMMEND
+    assert decision.candidate_id == "A"
+
+
+def test_does_not_dismiss_competitor_with_unknown_preferences():
+    preferred = make_candidate("A", Feasibility.SATISFIED)
+    competitor = make_candidate("B", Feasibility.UNRESOLVED)
+
+    preferred.preferences = [
+        ClaimAssessment(
+            claim="Noise cancellation",
+            status=ClaimStatus.SUPPORTED,
+            explanation="Supported.",
+        )
+    ]
+
+    competitor.preferences = [
+        ClaimAssessment(
+            claim="Noise cancellation",
+            status=ClaimStatus.UNKNOWN,
+            explanation="Unknown.",
+        )
+    ]
+
+    assert can_challenge_preferred(preferred, competitor)
+
+
+def test_does_not_dismiss_competitor_with_better_preference():
+    preferred = make_candidate("A", Feasibility.SATISFIED)
+    competitor = make_candidate("B", Feasibility.UNRESOLVED)
+
+    preferred.preferences = [
+        ClaimAssessment(
+            claim="Noise cancellation",
+            status=ClaimStatus.CONTRADICTED,
+            explanation="Not supported.",
+        )
+    ]
+
+    competitor.preferences = [
+        ClaimAssessment(
+            claim="Noise cancellation",
+            status=ClaimStatus.SUPPORTED,
+            explanation="Supported.",
+        )
+    ]
+
+    assert can_challenge_preferred(preferred, competitor)
