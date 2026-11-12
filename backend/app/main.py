@@ -61,6 +61,7 @@ class LiveShoppingResponse(BaseModel):
 
 class InvestigationSelectionInput(BaseModel):
     product_id: str = Field(min_length=1)
+    claim: str = Field(min_length=1)
 
 class CheckoutManifestInput(BaseModel):
     snapshot_id: UUID
@@ -121,6 +122,36 @@ def select_investigation_target(
         )
 
     return decision.candidate_id, decision.investigation_target
+
+def select_user_investigation_target(
+    shopping: ShoppingResult,
+    selection: InvestigationSelectionInput,
+) -> tuple[str, str]:
+    """Validate a user-selected investigation target."""
+
+    context = build_investigation_context(shopping)
+
+    product_id = selection.product_id
+    claim = selection.claim
+
+    if (
+        sum(product.id == product_id for product in shopping.products) != 1
+        or sum(
+            assessment.product_id == product_id
+            for assessment in shopping.assessments
+        ) != 1
+    ):
+        raise ValueError(
+            "Selected product has invalid product or assessment identity"
+        )
+
+    if not context.can_investigate(product_id, claim):
+        raise ValueError(
+            "Selected claim is not eligible for investigation "
+            "or the investigation limit has been reached"
+        )
+
+    return product_id, claim
 
 def owner_hash(request: Request) -> str:
     token = request.cookies.get(COOKIE)
@@ -474,6 +505,7 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
     async def investigate_shopping(
         snapshot_id: UUID,
         request: Request,
+        selection: InvestigationSelectionInput | None = None,
     ):
         owner = owner_hash(request)
         snapshot_key = str(snapshot_id)
@@ -496,7 +528,13 @@ def create_app(database_path: Path | None = None, max_steps: int | None = None) 
             )
 
         try:
-            product_id, claim = select_investigation_target(shopping)
+            if selection is None:
+                product_id, claim = select_investigation_target(shopping)
+            else:
+                product_id, claim = select_user_investigation_target(
+                    shopping,
+                    selection,
+                )
         except ValueError as error:
             raise HTTPException(
                 status_code=409,

@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 let activeSnapshotId = null;
 let investigationBusy = false;
 let activeDecision = null;
+let activeInvestigations = [];
 const SNAPSHOT_STORAGE_KEY = "ancilla_active_snapshot";
 const REQUEST_STORAGE_KEY = "ancilla_request_inputs";
 
@@ -310,41 +311,59 @@ function renderProduct(product, assessment = null) {
     card.append(renderAssessment(assessment));
   }
 
+  const alreadyInvestigated = (
+    activeInvestigations || []
+  ).some(
+    (investigation) =>
+      investigation.product_id === product.id
+  );
+
   if (
-    activeDecision?.action === "investigate" &&
-    activeDecision.candidate_id === product.id &&
-    activeSnapshotId
+    assessment?.feasibility === "unresolved" &&
+    activeSnapshotId &&
+    !alreadyInvestigated
   ) {
-    const investigationBox = element(
-      "div",
-      "product-investigation"
+    const unresolvedClaims = (
+      assessment.hard_constraints || []
+    ).filter((item) =>
+      ["unknown", "insufficient_evidence", "conflicting"]
+        .includes(item.status)
     );
 
-    investigationBox.append(
-      element(
-        "p",
-        "muted",
-        `Unresolved: ${
-          activeDecision.investigation_target ||
-          "Product requirement"
-        }`
-      )
-    );
+    if (unresolvedClaims.length > 0) {
+      const investigationBox = element(
+        "div",
+        "product-investigation"
+      );
 
-    const button = element(
-      "button",
-      "primary-button",
-      investigationBusy
-        ? "Investigating evidence…"
-        : "Investigate this product ↗"
-    );
+      investigationBox.append(
+        element(
+          "p",
+          "muted",
+          "Ancilla can investigate the missing evidence for this product."
+        )
+      );
 
-    button.type = "button";
-    button.disabled = investigationBusy;
-    button.addEventListener("click", runInvestigation);
+      const button = element(
+        "button",
+        "primary-button",
+        "Investigate this product ↗"
+      );
 
-    investigationBox.append(button);
-    card.append(investigationBox);
+      button.type = "button";
+      button.disabled = investigationBusy;
+
+      button.addEventListener("click", () => {
+        // Automatically select the first unresolved mandatory claim.
+        // The user chooses the product, not the requirement.
+        const claim = unresolvedClaims[0].claim;
+
+        void runInvestigation(product.id, claim, button);
+      });
+
+      investigationBox.append(button);
+      card.append(investigationBox);
+    }
   }
 
   return card;
@@ -478,6 +497,8 @@ function renderDecision(decision, products = []) {
 }
 
 function renderInvestigations(investigations = []) {
+  activeInvestigations = investigations || [];
+
   const panel = $("investigation-panel");
   panel.replaceChildren();
 
@@ -748,13 +769,13 @@ function renderShoppingSnapshot(snapshot) {
     snapshot.result.products
   );
 
+  renderInvestigations(
+    snapshot.result.investigations || []
+  );
+
   renderProducts(
     snapshot.result.products,
     snapshot.result.assessments
-  );
-
-  renderInvestigations(
-    snapshot.result.investigations || []
   );
 
   void renderCheckoutEligibility(snapshot);
@@ -776,32 +797,53 @@ function renderShoppingSnapshot(snapshot) {
   $("analysis-status").hidden = true;
 }
 
-async function runInvestigation() {
-  if (!activeSnapshotId || investigationBusy) {
+async function runInvestigation(productId, claim, clickedButton) {
+  if (
+    !activeSnapshotId ||
+    investigationBusy ||
+    !productId ||
+    !claim
+  ) {
     return;
   }
+
+  const snapshotId = activeSnapshotId;
 
   investigationBusy = true;
   $("error-message").hidden = true;
 
-  const button = $("candidate-grid").querySelector(
+  // Disable every product investigation button.
+  const buttons = $("candidate-grid").querySelectorAll(
     ".product-investigation button"
   );
 
-  if (button) {
+  buttons.forEach((button) => {
     button.disabled = true;
-    button.textContent =
-      "Searching external sources and assessing evidence…";
-    button.setAttribute("aria-busy", "true");
-  }
+  });
 
-  $("analysis-status").hidden = true;
+  // Show progress on the selected product's button.
+  clickedButton.textContent = "Investigating this product…";
+  clickedButton.classList.add("investigation-loading");
+  clickedButton.setAttribute("aria-busy", "true");
 
   try {
     const updated = await shoppingRequest(
-      `/api/shopping/${encodeURIComponent(activeSnapshotId)}/investigate`,
-      { method: "POST" }
+      `/api/shopping/${encodeURIComponent(snapshotId)}/investigate`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          product_id: productId,
+          claim,
+        }),
+      }
     );
+
+    if (activeSnapshotId !== snapshotId) {
+      return;
+    }
 
     renderRequirements(updated.result.requirements);
 
@@ -810,7 +852,9 @@ async function runInvestigation() {
       updated.result.products
     );
 
-    renderInvestigations(updated.result.investigations);
+    renderInvestigations(
+      updated.result.investigations || []
+    );
 
     renderProducts(
       updated.result.products,
@@ -818,20 +862,29 @@ async function runInvestigation() {
     );
 
     void renderCheckoutEligibility(updated);
+
   } catch (error) {
-    showError(error.message);
+    if (activeSnapshotId === snapshotId) {
+      showError(error.message);
+    }
   } finally {
     investigationBusy = false;
-    $("analysis-status").hidden = true;
 
-    const currentButton = $("candidate-grid").querySelector(
-      ".product-investigation button"
-    );
+    if (activeSnapshotId === snapshotId) {
+      // The card may have been replaced after rendering.
+      const currentButtons = $("candidate-grid").querySelectorAll(
+        ".product-investigation button"
+      );
 
-    if (currentButton) {
-      currentButton.disabled = false;
-      currentButton.textContent = "Investigate this product ↗";
-      currentButton.removeAttribute("aria-busy");
+      currentButtons.forEach((button) => {
+        button.disabled = false;
+      });
+
+      if (clickedButton.isConnected) {
+        clickedButton.textContent = "Investigate this product ↗";
+        clickedButton.classList.remove("investigation-loading");
+        clickedButton.removeAttribute("aria-busy");
+      }
     }
   }
 }
@@ -857,6 +910,7 @@ $("request-form").addEventListener("submit", async (event) => {
   $("error-message").hidden = true;
   $("requirements").hidden = true;
   $("results").hidden = true;
+  activeInvestigations = [];
   renderDecision(null);
   $("checkout-panel").replaceChildren();
   $("checkout-panel").hidden = true;
@@ -931,12 +985,12 @@ $("request-form").addEventListener("submit", async (event) => {
         assessed.result.products
       );
 
+      renderInvestigations(assessed.result.investigations);
+
       renderProducts(
         assessed.result.products,
         assessed.result.assessments
       );
-
-      renderInvestigations(assessed.result.investigations);
 
       void renderCheckoutEligibility(assessed);
     } catch (error) {
