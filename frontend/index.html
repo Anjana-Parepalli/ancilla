@@ -56,7 +56,7 @@
           <textarea
             id="request-text"
             name="request"
-            rows="6"
+            rows="2"
             maxlength="1000"
             required
             placeholder="Find comfortable wireless headphones under $200. Noise cancellation matters more than battery life."
@@ -140,15 +140,32 @@
             hidden
           ></section>
 
-          <p class="score-note">
-            These are live catalog results, not verified
-            recommendations. Comparison and independent
-            investigation are coming next.
-          </p>
-
           <div id="candidate-grid" class="candidate-grid"></div>
+
+          <section
+            id="investigation-panel"
+            class="investigation-panel"
+            aria-label="External investigation history"
+            hidden
+          ></section>
         </div>
       </div>
+
+      <section id="checkout-section" class="checkout-section">
+        <div class="section-heading">
+          <span class="step-number">03</span>
+          <h2>Checkout</h2>
+        </div>
+
+        <div class="checkout-content">
+          <section
+            id="checkout-panel"
+            class="checkout-panel"
+            aria-label="PayPal Sandbox checkout"
+            hidden
+          ></section>
+        </div>
+      </section>
     </section>
 
     <footer>

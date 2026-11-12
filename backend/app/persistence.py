@@ -210,3 +210,114 @@ class LiveShoppingRepository:
             )
 
             return cursor.rowcount == 1
+
+    def reserve_investigation(
+        self,
+        snapshot_id: str,
+        owner_hash: str,
+        expected_version: int,
+    ) -> bool:
+        """Atomically reserve an assessed snapshot for investigation."""
+
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE live_shopping
+                SET status = 'investigating',
+                    version = version + 1
+                WHERE id = ?
+                  AND owner_hash = ?
+                  AND version = ?
+                  AND status = 'assessed'
+                """,
+                (snapshot_id, owner_hash, expected_version),
+            )
+
+            return cursor.rowcount == 1
+
+    def save_investigation(
+        self,
+        snapshot_id: str,
+        owner_hash: str,
+        result: ShoppingResult,
+        expected_version: int,
+    ) -> bool:
+        """Save investigation results only for the reserved version."""
+
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE live_shopping
+                SET payload = ?,
+                    status = 'assessed',
+                    version = version + 1
+                WHERE id = ?
+                  AND owner_hash = ?
+                  AND version = ?
+                  AND status = 'investigating'
+                """,
+                (
+                    result.model_dump_json(),
+                    snapshot_id,
+                    owner_hash,
+                    expected_version,
+                ),
+            )
+
+            return cursor.rowcount == 1
+
+    def release_investigation(
+        self,
+        snapshot_id: str,
+        owner_hash: str,
+        expected_version: int,
+    ) -> bool:
+        """Release an investigation reservation after failure."""
+
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE live_shopping
+                SET status = 'assessed',
+                    version = version + 1
+                WHERE id = ?
+                  AND owner_hash = ?
+                  AND version = ?
+                  AND status = 'investigating'
+                """,
+                (snapshot_id, owner_hash, expected_version),
+            )
+
+            return cursor.rowcount == 1
+
+    
+    def save_failed_investigation(
+        self,
+        snapshot_id: str,
+        owner_hash: str,
+        result: ShoppingResult,
+        expected_version: int,
+    ) -> bool:
+        """Persist a failed investigation and restore assessed status."""
+
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            cursor = connection.execute(
+                """
+                UPDATE live_shopping
+                SET payload = ?,
+                    status = 'assessed',
+                    version = version + 1
+                WHERE id = ?
+                  AND owner_hash = ?
+                  AND version = ?
+                  AND status = 'investigating'
+                """,
+                (
+                    result.model_dump_json(),
+                    snapshot_id,
+                    owner_hash,
+                    expected_version,
+                ),
+            )
+
+            return cursor.rowcount == 1

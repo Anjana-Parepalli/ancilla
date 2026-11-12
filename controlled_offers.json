@@ -1,0 +1,20 @@
+[
+  {
+    "offer_id": "ancilla-hp-laptop-sandbox",
+    "merchant_id": "ancilla-sandbox",
+    "product_id": "7Y8R6cM",
+    "product_title": "HP 14-inch FHD IPS Anti-Glare Display Laptop PC",
+    "currency": "USD",
+    "unit_price": "1.00",
+    "sandbox_only": true
+  },
+  {
+    "offer_id": "ancilla-xbox360-sandbox",
+    "merchant_id": "ancilla-sandbox",
+    "product_id": "nQ8M4hv",
+    "product_title": "Xbox 360 Console with Wireless Controller",
+    "currency": "USD",
+    "unit_price": "1.00",
+    "sandbox_only": true
+  }
+]

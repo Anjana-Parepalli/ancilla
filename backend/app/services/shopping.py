@@ -3,16 +3,26 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from backend.app.domain.assessment import CandidateAssessment, ShoppingDecision
+from backend.app.domain.assessment import (
+    CandidateAssessment,
+    ClaimStatus,
+    EvidenceOrigin,
+    ShoppingDecision,
+)
 from backend.app.domain.catalog_assessment import CatalogAssessmentBatch
 from backend.app.domain.policy import (
     LivePolicyContext,
     decide_live,
+    investigation_candidates,
 )
 from backend.app.domain.products import Product
 from backend.app.domain.requirements import ShoppingRequirements
 from backend.app.services.assessment import assess_candidate
-from backend.app.services.catalog_assessment import merge_catalog_assessment
+from backend.app.services.catalog_assessment import (
+    merge_catalog_assessment,
+    merge_external_evidence,
+)
+from backend.app.services.investigation import InvestigationResult
 
 
 class RequirementInterpreter(Protocol):
@@ -37,11 +47,192 @@ class ProductCatalog(Protocol):
         ...
 
 
+class InvestigationRecord(BaseModel):
+    """One recorded external investigation attempt."""
+
+    product_id: str
+    claim: str
+    outcome: str
+    failure_reason: str | None = None
+    failure_category: str | None = None
+
+    source_url: str | None = None
+    source_title: str | None = None
+    evidence_excerpt: str | None = None
+    evidence_explanation: str | None = None
+
+    finding_status: str | None = None
+    product_match: str | None = None
+
+    retrieved_at: str | None = None
+
+    decision_before: ShoppingDecision | None = None
+    decision_after: ShoppingDecision | None = None
+
+
 class ShoppingResult(BaseModel):
     requirements: ShoppingRequirements
     products: list[Product] = Field(default_factory=list)
     assessments: list[CandidateAssessment] = Field(default_factory=list)
     decision: ShoppingDecision | None = None
+
+    investigations: list[InvestigationRecord] = Field(
+        default_factory=list
+    )
+
+
+def build_investigation_context(
+    result: ShoppingResult,
+    *,
+    max_investigations: int = 2,
+) -> LivePolicyContext:
+    """Build policy limits from persisted investigation history."""
+
+    attempted = {
+        (record.product_id, record.claim)
+        for record in result.investigations
+    }
+
+    eligible = {
+        (product_id, claim.claim)
+        for product_id, claims in investigation_candidates(
+            result.assessments
+        ).items()
+        for claim in claims
+    }
+
+    return LivePolicyContext(
+        max_investigations=max_investigations,
+        attempted_investigations=attempted,
+        investigable_claims=eligible,
+    )
+
+
+def apply_investigation_result(
+    shopping: ShoppingResult,
+    product_id: str,
+    claim: str,
+    investigation: InvestigationResult,
+    *,
+    origin: EvidenceOrigin,
+    max_investigations: int = 2,
+) -> ShoppingResult:
+    """Apply an investigation and recompute the shopping decision."""
+
+    updated = shopping.model_copy(deep=True)
+
+    if any(
+        record.product_id == product_id and record.claim == claim
+        for record in updated.investigations
+    ):
+        raise ValueError("Investigation has already been attempted")
+
+    product_ids = {product.id for product in updated.products}
+
+    if product_id not in product_ids:
+        raise ValueError("Investigation product does not exist")
+
+    assessment = next(
+        (
+            item for item in updated.assessments
+            if item.product_id == product_id
+        ),
+        None,
+    )
+
+    if assessment is None:
+        raise ValueError("Investigation assessment does not exist")
+
+    if not any(
+        item.claim == claim
+        and item.status in {
+            ClaimStatus.UNKNOWN,
+            ClaimStatus.INSUFFICIENT,
+            ClaimStatus.CONFLICTING,
+        }
+        for item in assessment.hard_constraints
+    ):
+        raise ValueError(
+            "Investigation target is not an unresolved mandatory claim"
+        )
+
+    before = updated.decision
+
+    finding = investigation.finding
+
+    if (
+        finding is not None
+        and investigation.page is not None
+        and investigation.outcome == "assessed"
+    ):
+        merged = merge_external_evidence(
+            assessment=assessment,
+            finding=finding,
+            source_url=investigation.page.url,
+            origin=origin,
+        )
+
+        updated.assessments = [
+            merged if item.product_id == product_id else item
+            for item in updated.assessments
+        ]
+
+    record = InvestigationRecord(
+        product_id=product_id,
+        claim=claim,
+        outcome=investigation.outcome,
+        source_url=(
+            investigation.page.url
+            if investigation.page is not None
+            else None
+        ),
+        source_title=(
+            investigation.page.title
+            if investigation.page is not None
+            else None
+        ),
+        evidence_excerpt=(
+            finding.evidence_excerpt
+            if finding is not None
+            else None
+        ),
+        evidence_explanation=(
+            finding.explanation
+            if finding is not None
+            else None
+        ),
+        finding_status=(
+            finding.status.value
+            if finding is not None
+            else None
+        ),
+        product_match=(
+            finding.product_match.value
+            if finding is not None
+            else None
+        ),
+        retrieved_at=(
+            investigation.page.retrieved_at.isoformat()
+            if investigation.page is not None
+            else None
+        ),
+        decision_before=before,
+    )
+
+    updated.investigations.append(record)
+
+    updated.decision = decide_live(
+        requirements=updated.requirements,
+        assessments=updated.assessments,
+        context=build_investigation_context(
+            updated,
+            max_investigations=max_investigations,
+        ),
+    )
+
+    record.decision_after = updated.decision
+
+    return updated
 
 
 class ShoppingService:
@@ -71,7 +262,11 @@ class ShoppingService:
         products = self.catalog.search(
             query=requirements.search_query,
             limit=limit,
-            max_price=None,
+            max_price=(
+                requirements.budget
+                if requirements.currency == "USD"
+                else None
+            ),
         )
 
         assessments = [
