@@ -7,6 +7,14 @@ let activeDecision = null;
 const SNAPSHOT_STORAGE_KEY = "ancilla_active_snapshot";
 const REQUEST_STORAGE_KEY = "ancilla_request_inputs";
 
+function resizeRequestTextarea() {
+  const textarea = $("request-text");
+
+  textarea.style.height = "auto";
+  textarea.style.height =
+    `${Math.min(textarea.scrollHeight, 288)}px`;
+}
+
 function element(tag, className = "", text = "") {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -203,6 +211,22 @@ function renderAssessment(assessment) {
 function renderProduct(product, assessment = null) {
   const card = element("article", "candidate-card");
 
+  const isRecommended =
+    String(activeDecision?.action || "").toLowerCase() === "recommend" &&
+    activeDecision.candidate_id === product.id;
+
+  if (isRecommended) {
+    card.classList.add("candidate-recommended");
+
+    card.append(
+      element(
+        "span",
+        "recommendation-badge",
+        "✓ Ancilla's recommendation"
+      )
+    );
+  }
+
   console.log("Product images:", product.id, product.images);
 
   const imageUrl = product.images
@@ -357,6 +381,15 @@ function renderProducts(products, assessments = []) {
   };
 
   const sortedProducts = [...products].sort((a, b) => {
+    if (
+      String(activeDecision?.action || "").toLowerCase() === "recommend"
+    ) {
+      const recommendedId = activeDecision.candidate_id;
+
+      if (a.id === recommendedId) return -1;
+      if (b.id === recommendedId) return 1;
+    }
+
     const statusA = assessmentMap.get(a.id)?.feasibility;
     const statusB = assessmentMap.get(b.id)?.feasibility;
 
@@ -915,3 +948,10 @@ async function restoreShoppingSnapshot() {
 }
 
 restoreShoppingSnapshot();
+
+$("request-text").addEventListener(
+  "input",
+  resizeRequestTextarea
+);
+
+resizeRequestTextarea();
