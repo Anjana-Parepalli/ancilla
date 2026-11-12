@@ -1,105 +1,67 @@
 # Ancilla — Product Specification
 
-**Status:** Authoritative intended product requirements for the PayPal AI Hackathon 2026 MVP.  
-**Updated:** 2026-11-08  
-**Priority:** This document supersedes the legacy fixture-oriented README wherever they conflict. It describes desired behavior, **not** a claim that functionality already exists.
+**Updated:** 2026-11-12  
+**Purpose:** Intended product behavior and acceptance criteria, not proof of implementation.  
+**Deadline:** 2026-11-13 01:30 IST.
 
-## 1. Product vision
+## Vision
 
-Ancilla is a **risk-aware AI shopping agent** that helps people discover products, assess the reliability of product information, investigate decision-relevant uncertainties, and make informed purchasing decisions. With explicit user authorization, it demonstrates a safe transaction through **PayPal Sandbox**.
+Ancilla is a general-purpose, uncertainty-aware shopping agent. It discovers real products through Channel3, distinguishes product claims from verified evidence, and decides when to **RECOMMEND, ASK, INVESTIGATE, or ABSTAIN**. It demonstrates explicitly authorized commerce through PayPal Sandbox.
 
-**Tagline:** *Know when to investigate, when to ask, and when it is safe to act.*
+**Tagline:** Know when to investigate, when to ask, and when it is safe to act.
 
-Ancilla's differentiator is **decision-focused uncertainty reduction**: investigate missing or conflicting information when resolving it could materially change a recommendation or prevent a costly mistake. It is a **working hackathon MVP**, not an academic research project. No novel statistical algorithm, calibrated probabilities, or publication-quality evaluation is required.
+## Non-negotiable principles
 
-## 2. Intended user experience
+1. **Live Channel3 discovery:** no fixed fictional product catalog or category-specific replacement. Support varied Channel3 categories.
+2. **Product identity is mandatory:** an accessory compatible with the requested product is not the product itself; bundles may qualify when the primary product is included.
+3. **Evidence-aware decisions:** keep hard constraints, soft preferences, missing evidence, conflicting evidence, and action risk distinct. Do not fabricate confidence scores or claim calibrated probabilities.
+4. **Deterministic safety boundaries:** models interpret and assess; deterministic code enforces feasibility, investigation budgets, source acceptance, checkout eligibility, authorization, and capture verification.
+5. **Truthful commerce:** Channel3 retailer offers are not automatically payable through Ancilla. Sandbox payments are simulated transactions through a controlled merchant, not retailer purchases.
+6. **Human agency:** the user may direct investigation priority and choose cart items, but this must not change evidence truth or silently override purchase safeguards.
 
-A user enters an open-ended shopping request such as: “Find comfortable wireless headphones under $200; noise cancellation matters more than battery life.” The same system must handle other product categories supported by Channel3, without developer-written category rules.
+## Target user journey
 
-1. **Interpret:** Extract product intent, budget/currency, hard requirements, soft preferences, and genuine ambiguities. Preserve the user's wording and avoid inventing requirements.
-2. **Discover:** Query **live Channel3** product search, optionally refine queries, and retrieve relevant product details, variants and retailer offers. Do not limit the experience to a fixed number of fictional products or to keyboards. A bounded set of candidates per search is normal; a hardcoded product catalog is not.
-3. **Compare:** Evaluate relevant candidates against hard constraints and preferences. Display product identity, price/currency, retailer, availability, images, variants, and links where available. Identify potential duplicate product listings.
-4. **Assess evidence:** Distinguish product-catalog claims from independently corroborated claims. Surface missing, disputed, weakly supported and potentially outdated information without inventing certainty.
-5. **Investigate selectively:** When a meaningful uncertainty could change the recommendation or purchasing safety, use **KERNEL** to gather external evidence, record sources and update assessments. Investigations must not be scripted to produce a predetermined answer.
-6. **Decide and explain:** Choose among `INVESTIGATE`, `ASK`, `RECOMMEND`, and `ABSTAIN`; show why the action was selected, what changed after investigation, and what remains unknown.
-7. **Purchase safely:** For a clearly identified, controlled demo merchant offer, show an exact purchase summary, obtain explicit approval, and execute a **PayPal Sandbox** checkout with server-side verification. Never imply a Channel3 third-party listing can automatically be bought through Ancilla's merchant account.
+1. Enter a natural-language request, budget, mandatory constraints, and preferences.
+2. Discover real Channel3 products, including available offers, variants, price, currency, and retailer links where provided.
+3. Assess product identity and hard constraints, distinguishing supported, contradicted, conflicting, unknown, and insufficient evidence.
+4. See the overall decision prominently above product cards; see recommendation, feasibility, and provenance explanations.
+5. Choose a product for bounded external investigation. Ancilla selects an eligible unresolved claim; Tavily discovers sources, KERNEL retrieves pages, Gemini assesses identity and excerpts, and deterministic validation determines whether evidence can be merged.
+6. Inspect readable investigation history and an evidence-fusion view showing accepted/rejected findings and before/after claim status.
+7. Add products to a shopping cart, adjust quantities, and remove items. Cart selection is not equivalent to a recommendation or permission to charge.
+8. For eligible controlled Sandbox offers, review an immutable manifest, explicitly authorize exact terms, approve via PayPal, and receive a server-verified capture receipt. The UI must distinguish approval from capture.
+9. Resume shopping after checkout without changing the meaning of a completed receipt.
 
-## 3. Core differentiator: uncertainty-aware action
+## Sponsor responsibilities
 
-Keep three concepts separate:
-
-- **Utility:** How well a product meets the user's requirements and preferences.
-- **Epistemic uncertainty:** What decision-relevant facts are missing, conflicting, weakly sourced, or unverified.
-- **Action risk:** The consequences of a wrong recommendation or unauthorized/wrong transaction, including hard-constraint failures, variant mismatches and price changes.
-
-Example: An ambiguous two-hour battery-life difference may be unimportant, while disputed compatibility with a user's device may warrant investigation. The agent should prioritize **decision impact**, not merely the largest amount of missing information.
-
-For the MVP, use a transparent, documented heuristic considering claim importance, unresolved evidence, likelihood that a tool can resolve it, and investigation cost/latency. Avoid presenting an LLM-generated confidence number as a calibrated probability. No Dempster–Shafer implementation, Bayesian inference engine, or statistical novelty claim is required.
-
-A model may interpret language, extract claims, suggest searches, and summarize evidence. **Deterministic code** must enforce hard constraints where verifiable, tool budgets, authorization, and payment safety. When evidence is insufficient, the system may ask or abstain.
-
-## 4. Sponsor tools and intended roles
-
-| Tool | Role | MVP expectation |
+| Tool | Intended role | Acceptance evidence |
 |---|---|---|
-| **Channel3** | Live product discovery, product/variant/offer information | **Non-negotiable**. Use real API data across supported categories. No alternate product-discovery provider or replacement catalogue. |
-| **LLM (initially Gemini)** | Request interpretation, grounded evidence reasoning, tool/investigation planning | Required for an actual AI agent; model implementation should be replaceable. |
-| **KERNEL** | Browser-based investigation of claims and independent sources | High-priority differentiator; demonstrate at least one genuine investigation. |
-| **PayPal Sandbox** | User-authorized checkout of a controlled demo offer | Required for the hackathon commerce demonstration. |
-| **Elastic** | Evidence indexing, retrieval, source/provenance search | Integrate meaningfully if time permits after core agent works. |
-| **AG Studio / AG Grid** | Interactive comparison and explainability UI; evidence/decision timeline | Use the sponsor's current hackathon tooling where practical, without delaying the functional agent. |
-| **Render** | Public deployment and demo accessibility | Strongly preferred for judge-accessible demo. |
+| Channel3 | Live product discovery and offer data | Unseen-category searches returning actual catalog results |
+| Gemini | Structured request and evidence interpretation | Grounded assessments with schema validation and failure handling |
+| Tavily | External source discovery | Actual relevant URLs and recorded search outcomes |
+| KERNEL | Webpage retrieval for investigations | Retrieved source text and auditable outcomes |
+| PayPal Sandbox | Controlled checkout | Verified buyer approval, explicit authorization, captured transaction and persisted receipt |
+| AG Grid / AG Studio | Interactive evidence fusion and comparison | Real claim/source rows, filtering, provenance and status transitions |
+| Elasticsearch | Searchable evidence index | Indexed records with real retrieval queries; no bypass of provenance validation |
+| Render | Judge-accessible deployment | Working HTTPS application, configured secrets, persistent data, safe PayPal redirects |
 
-Use available sponsor credits responsibly; request extensions/top-ups through the hackathon's official channels where available. Do not make unnecessary calls merely to display sponsor logos. **Fixtures and mocks are permitted for tests and offline debugging only**, not as a substitute for live Channel3 in the delivered product.
+## Shopping-cart and payment boundary
 
-## 5. MVP acceptance criteria
+- A **shopping cart** may contain any discovered listing, including unresolved or non-recommended items, with conspicuous eligibility warnings.
+- A **payable Sandbox cart** may include only offers authorized by the server's controlled-merchant policy.
+- Quantity and multi-item payment require server-validated line items, authoritative Decimal/minor-unit totals, immutable manifest terms, idempotency, and capture verification. The existing single-item checkout must not be weakened to accelerate this work.
+- Catalog price and simulated Sandbox charge must be shown separately when they differ. Selecting the cheapest catalog offer is a comparison feature, **not** evidence that the retailer supports Ancilla checkout.
+- `controlled_offers.json` currently implements a deny-by-default demo-offer registry. Replace it only when a tested server-side controlled-offer service provides equivalent or stronger guarantees.
 
-A judge can:
+## Evaluation and demonstration criteria
 
-- Enter a previously unseen shopping request in a supported Channel3 category.
-- See the LLM's interpreted requirements, with no invented budget or mandatory brand.
-- See **live Channel3** candidates and retailer offers, with correct currency and product/variant identity.
-- See clear comparison against requirements and honest uncertainty indicators.
-- Observe a **real** decision-relevant investigation using KERNEL, with attributable evidence and a before/after assessment; an investigation need not change the recommendation every time.
-- Understand why Ancilla recommended, asked, investigated, or abstained.
-- Review and explicitly approve an exact controlled demo offer, complete a PayPal Sandbox flow, and see verified success or failure status.
-- Access a usable browser interface and a reproducible local or hosted demo.
+- Category-diverse tests distinguish a requested product from accessories, parts, and replicas.
+- At least one real investigation is traced through Tavily → KERNEL → Gemini → provenance → merge, including a clear outcome. A positive claim transition is a priority, but must not be staged or invented.
+- Failure cases are visible and honest: model unavailable, no useful page, identity mismatch, untrusted provenance, exhausted budget, and payment not verified.
+- Unit/API tests run without external credentials through mocks; live smoke tests use real configured providers.
+- The demo distinguishes actual completed capabilities from planned ones, and Sandbox transactions from real retail purchases.
 
-The MVP should handle errors and unavailable providers gracefully; it must not fabricate products, evidence, investigation results or completed purchases.
+## Scope guardrails
 
-## 6. Priorities and scope
+Out of scope for this hackathon: arbitrary real-retailer purchases through Ancilla's merchant account; real-money autonomous transactions; fabricated evidence or success; calibrated uncertainty claims; speculative multi-agent frameworks; and broad refactoring that risks the verified payment workflow.
 
-**P0 — Ship a working end-to-end agent:** Gemini + live Channel3 + category-independent UI + grounded comparison; uncertainty-aware targeted KERNEL investigation; clear decisions; controlled PayPal Sandbox checkout; basic tests, security, and demo.
-
-**P1 — Strengthen the experience:** Elastic evidence search, AG Studio visualization, Render deployment, multi-query search and deduplication, durable investigation history, more robust failure recovery, concise baseline comparison.
-
-**P2 — Only if time remains:** More sophisticated probabilistic uncertainty, specialized subagents, extensive benchmarks, advanced personalization, background jobs, and additional sponsor-specific enhancements.
-
-P0/P1 ordering is pragmatic, not permission to omit mandatory Channel3 or misrepresent sponsor integrations. Prioritize a working vertical slice and then extend it.
-
-**Out of scope:** Arbitrary third-party checkout through Ancilla's PayPal merchant account; real-money autonomous transactions; a full retailer marketplace; custom product catalog as a replacement for Channel3; publication-quality research; guaranteed fraud detection; and a complicated multi-agent platform.
-
-## 7. Quality, safety and evaluation
-
-- **Grounding:** Preserve Channel3 product IDs, exact variants, offer URLs, merchants, currencies and prices. Keep product descriptions distinct from verified evidence. Avoid unsupported product claims.
-- **Freshness:** Prices and availability may change; recheck relevant checkout details and require renewed approval on material changes.
-- **Uncertainty:** Record missing/conflicting claims and source provenance. Do not treat copied sources as independent confirmation.
-- **User agency:** Never silently change hard constraints or capture a payment without explicit authorization.
-- **Security:** API keys server-side only; no secrets in Git, logs, model prompts, or client-side responses. Protect publicly exposed credit-consuming endpoints.
-- **Reliability:** Timeouts, rate-limit handling, bounded retries, operational safety ceilings, and honest failure states. Distinguish model RPM limits from agent investigation stopping criteria.
-- **Testing:** Deterministic unit tests for contracts/policies; mocked integration tests for failures; small real API smoke tests; browser end-to-end checks; sandbox checkout success/cancel/mismatch cases. A few meaningful unseen shopping scenarios matter more than increasing test count alone.
-- **Demo:** Show the user request, live discovery, uncertainty, investigation, explanation and checkout. Disclose sandbox and any controlled-offer mapping.
-
-## 8. Non-negotiable product decisions
-
-1. **Channel3 is mandatory** and is the only intended live product-discovery sponsor; do not suggest alternatives.
-2. **General-purpose across Channel3-supported categories**; no keyboard-only application or fixed three-product experience.
-3. **Hackathon MVP, not research project**; practical novelty through uncertainty-aware behavior.
-4. **Real LLM and real investigation**; no scripted success masquerading as autonomy.
-5. **Explicit approval and deterministic PayPal trust gate**; no arbitrary retailer purchases.
-6. **Small, understandable, manually maintainable codebase**; preserve useful foundations, delete obsolete demo code after auditing dependencies.
-7. **Develop and test incrementally**; commit and push verified milestones.
-
-## 9. Implementation status is separate
-
-Do not infer that a requirement is implemented because it appears here. The source repository and a separately maintained `IMPLEMENTATION_STATUS.md` are the source of truth for what currently runs. The legacy README may contain superseded requirements and should be reconciled after code audit.
+See `ARCHITECTURE.md` for system boundaries and `IMPLEMENTATION_STATUS.md` for the latest verified checkpoint and development roadmap.
